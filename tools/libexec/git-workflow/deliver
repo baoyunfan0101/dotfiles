@@ -6,8 +6,18 @@ source "$WORKFLOW_ROOT/lib/git-workflow/runtime.sh"
 source "$WORKFLOW_ROOT/lib/git-workflow/delivery.sh"
 source "$WORKFLOW_ROOT/lib/git-workflow/sync.sh"
 
-CURRENT_ACTION="merge"
+CURRENT_ACTION="deliver"
 parse_delivery_args "$@"
-initialize_delivery localMerge
+initialize_delivery
 resolve_delivery_base
-integrate_local_branch "$working_branch" "$base_branch"
+
+if [[ "$INTEGRATION_MODE" == localMerge ]]; then
+  integrate_local_branch "$working_branch" "$base_branch"
+else
+  submit_pull_request
+  if [[ "$INTEGRATION_MODE" == pullRequestAndMerge ]]; then
+    merge_pull_request
+  else
+    finish_pull_request_submission
+  fi
+fi

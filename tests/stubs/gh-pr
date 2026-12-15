@@ -40,6 +40,7 @@ if args[:2] == ["pr", "list"]:
     if state.get("state") == "OPEN" and state["head"] == value("--head"):
         prs.append({"url": state["url"], "baseRefName": state["base"],
                     "body": state.get("body", ""),
+                    "isCrossRepository": False,
                     "headRepository": {"nameWithOwner": os.environ["GH_REPO_ID"]}})
     print(json.dumps(prs))
 elif args[:2] == ["pr", "create"]:

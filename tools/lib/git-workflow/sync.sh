@@ -138,14 +138,14 @@ sync_current_branch() {
           fi
           ;;
         *)
-          fail "unsupported git.sync.updateMethod: $SYNC_UPDATE_METHOD"
+          fail "unsupported workflow.sync.updateMethod: $SYNC_UPDATE_METHOD"
           ;;
       esac
 
       SYNC_RESULT="updated"
       ;;
     *)
-      fail "unsupported git.sync.mode: $SYNC_MODE"
+      fail "unsupported workflow.sync.mode: $SYNC_MODE"
       ;;
   esac
 }

@@ -16,10 +16,7 @@ WORKFLOW = Path(__file__).resolve().parents[1] / "tools"
 DEFAULT_SETTINGS = runpy.run_path(str(WORKFLOW / "bin/agent-project"))["DEFAULT_SETTINGS"]
 GIT = shutil.which("git")
 BASH = shutil.which("bash")
-CORE_ACTIONS = ("prepare", "backup create", "backup list",
-                "backup delete", "commit", "restore", "revert", "cherry-pick",
-                "rebase", "merge", "push", "remote connect", "remote reconnect",
-                "remote disconnect", "pr submit", "pr merge")
+CORE_ACTIONS = ("prepare", "commit", "deliver")
 
 
 class PreflightTests(unittest.TestCase):
@@ -74,22 +71,8 @@ class PreflightTests(unittest.TestCase):
     def run_action(self, action, cwd=None):
         arguments = {
             "prepare": ["--base", "main", "--branch-name", "feat/test"],
-            "backup create": [],
-            "backup list": [],
-            "backup apply": ["b-" + "0" * 40],
-            "backup delete": ["b-" + "0" * 40],
             "commit": ["--message", "Change", "--all"],
-            "restore": ["--", "tracked"],
-            "revert": ["HEAD"],
-            "cherry-pick": ["HEAD"],
-            "rebase": [],
-            "merge": [],
-            "push": [],
-            "remote connect": ["remote.git"],
-            "remote reconnect": ["remote.git"],
-            "remote disconnect": [],
-            "pr submit": [],
-            "pr merge": [],
+            "deliver": [],
         }
         return subprocess.run(
             [BASH, str(WORKFLOW / "bin/git-workflow"), *action.split(), *arguments[action]],
@@ -107,7 +90,7 @@ class PreflightTests(unittest.TestCase):
                          "branch=feat/test created=true\n")
 
     def assert_blocked(self, check, reason, required_by, fix, action="prepare"):
-        if not action.startswith("pr "):
+        if not action == "deliver":
             (self.repo / "tracked").write_text("changed\n")
             (self.repo / "untracked").write_text("untracked\n")
         before = {str(p.relative_to(self.repo)): p.read_bytes()
@@ -133,7 +116,7 @@ class PreflightTests(unittest.TestCase):
                                       self.git("status", "--porcelain")))
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         allowed = {"rev-parse --show-toplevel", "rev-parse --is-inside-work-tree"}
-        if action.startswith("pr "):
+        if action == "deliver":
             allowed.update({"symbolic-ref --quiet --short HEAD",
                             "diff --quiet --", "diff --cached --quiet --",
                             "ls-files --others --exclude-standard"})
@@ -276,19 +259,19 @@ class PreflightTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "Configure")
         self.git("checkout", "-qb", "feat/test")
-        for action in ("pr submit", "pr merge"):
-            self.assert_blocked("gh", "command not found", "git.integration.mode:pullRequest",
+        for action in ("deliver",):
+            self.assert_blocked("gh", "command not found", "workflow.delivery.mode:pullRequest",
                                 "install gh and ensure it is on PATH", action)
         self.stub("gh", "exit 1")
-        for action in ("pr submit", "pr merge"):
-            self.assert_blocked("gh-auth", "authentication failed", "git.integration.mode:pullRequest",
+        for action in ("deliver",):
+            self.assert_blocked("gh-auth", "authentication failed", "workflow.delivery.mode:pullRequest",
                                 "run gh auth login", action)
 
     def test_base_branch_delivery_fails_without_gh(self):
         self.configure("pullRequest")
         before = {str(p.relative_to(self.repo)): p.read_bytes()
                   for p in self.repo.rglob("*") if p.is_file()}
-        result = self.run_action("pr submit")
+        result = self.run_action("deliver")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("configured base branch", result.stderr)
         self.assertEqual(result.stdout, "")
@@ -299,18 +282,18 @@ class PreflightTests(unittest.TestCase):
     def test_base_branch_delivery_does_not_check_authentication(self):
         self.configure("pullRequest")
         self.stub("gh", f'printf called > {shlex.quote(str(self.root / "gh-called"))}; exit 1')
-        result = self.run_action("pr merge")
+        result = self.run_action("deliver")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("configured base branch", result.stderr)
         self.assertFalse((self.root / "gh-called").exists())
 
-    def test_commit_and_push_do_not_require_gh(self):
+    def test_commit_does_not_require_gh(self):
         self.configure("pullRequest")
         path = self.repo / ".ai/project.json"
         config = json.loads(path.read_text())
         config["workflow"]["commit"] = {"mode": "manual"}
         path.write_text(json.dumps(config))
-        for action in ("commit", "push"):
+        for action in ("commit",):
             result = self.run_action(action)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, f"[git] {action} skip reason=manual\n")

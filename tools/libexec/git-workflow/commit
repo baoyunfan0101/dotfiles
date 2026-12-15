@@ -118,12 +118,16 @@ commit_changes() {
     autoCommit|autoCommitAndPush)
       ;;
     *)
-      fail "unsupported git.commit.mode: $COMMIT_MODE"
+      fail "unsupported workflow.commit.mode: $COMMIT_MODE"
       ;;
   esac
 
   branch="$(current_branch)"
-  require_working_branch "$branch"
+  git rev-parse --verify HEAD^{commit} >/dev/null 2>&1 ||
+    fail "repository has no initial commit; initialize it with Git first"
+  if [[ "$COMMIT_AMEND" == true || "$(setting workflow.branch.mode)" != directCommit ]]; then
+    require_working_branch "$branch"
+  fi
   if [[ -n "$COMMIT_DATE_SOURCE" ]]; then
     COMMIT_DATE_SOURCE="$(git rev-parse --verify --end-of-options "$COMMIT_DATE_SOURCE^{commit}" 2>/dev/null)" ||
       fail "cannot resolve --reuse-dates-from to a commit"

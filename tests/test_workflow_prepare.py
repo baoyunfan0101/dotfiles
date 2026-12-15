@@ -7,6 +7,32 @@ from workflow_helpers import WorkflowTestCase
 
 
 class WorkflowPrepareTests(WorkflowTestCase):
+    def test_stacked_start_is_allowed_only_by_branch_policy(self):
+        self.prepare()
+        self.change()
+        self.commit()
+        parent = self.git("rev-parse", "HEAD")
+        result = self.run_cli("prepare", "--from-current", "--branch-name", "feat/child",
+                              ok=False)
+        self.assertIn("fromAnyBranch", result.stderr)
+        self.assertEqual(self.git("branch", "--show-current"), "feat/test")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("branch", "--list", "feat/child"), "")
+
+        self.save_settings(branch={"mode": "fromAnyBranch"})
+        parent = self.git("rev-parse", "HEAD")
+        self.run_cli("prepare", "--from-current", "--branch-name", "feat/child")
+        self.assertEqual(self.git("branch", "--show-current"), "feat/child")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertNotEqual(parent, self.git("rev-parse", "main"))
+
+    def test_direct_commit_mode_can_prepare_on_base(self):
+        self.save_settings(branch={"mode": "directCommit"})
+        head = self.git("rev-parse", "main")
+        result = self.run_cli("prepare", "--continue")
+        self.assertIn("branch=main created=false", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
     def test_prepare_backup_modes_and_methods(self):
         for method in ("stash", "commit"):
             for mode in ("none", "tracked", "untracked", "all"):
@@ -270,7 +296,7 @@ class WorkflowPrepareTests(WorkflowTestCase):
                 self.change()
                 self.commit()
                 if pr_state != "none":
-                    self.run_cli("pr", "submit", "--stay")
+                    self.run_cli("deliver", "--stay")
                     if pr_state == "merged":
                         state = json.loads(state_path.read_text())
                         state["state"] = "MERGED"
@@ -289,7 +315,7 @@ class WorkflowPrepareTests(WorkflowTestCase):
         self.prepare()
         self.change()
         self.commit()
-        self.run_cli("pr", "submit", "--stay")
+        self.run_cli("deliver", "--stay")
         before = self.git("rev-parse", "HEAD")
         self.assertIn("created=false", self.run_cli("prepare", "--continue").stdout)
         (self.repo / "review-fix").write_text("feedback\n")
@@ -297,7 +323,7 @@ class WorkflowPrepareTests(WorkflowTestCase):
         self.assertNotEqual(self.git("rev-parse", "HEAD"), before)
         self.assertIn(self.git("rev-parse", "HEAD"),
                       self.git("ls-remote", "--heads", "origin", "feat/test"))
-        self.run_cli("pr", "submit", "--stay")
+        self.run_cli("deliver", "--stay")
         self.assertEqual(sum(call[:2] == ["pr", "create"] for call in self.gh_calls()), 1)
 
     def test_prepare_continuation_does_not_inspect_pr_state(self):

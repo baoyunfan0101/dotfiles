@@ -12,7 +12,7 @@ selected_changes_exist() {
     tracked) has_tracked_changes ;;
     untracked) has_untracked_changes ;;
     all) has_local_changes ;;
-    *) fail "unsupported git.backup.mode: $BACKUP_MODE" ;;
+    *) fail "unsupported workflow.backup.mode: $BACKUP_MODE" ;;
   esac
 }
 
@@ -154,7 +154,7 @@ create_backup() {
   case "$BACKUP_METHOD" in
     stash) create_stash_backup ;;
     commit) create_commit_backup ;;
-    *) fail "unsupported git.backup.method: $BACKUP_METHOD" ;;
+    *) fail "unsupported workflow.backup.method: $BACKUP_METHOD" ;;
   esac
   verify_backup || fail "backup verification failed; local changes retained"
   BACKUP_CREATED=true
@@ -177,107 +177,4 @@ stash_name_for_sha() {
 
 backup_id() {
   printf 'b-%s\n' "$1"
-}
-
-backup_sha_from_id() {
-  local id="$1"
-  if [[ "$id" =~ ^b-([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-  else
-    fail "invalid backup id: $id"
-  fi
-}
-
-workflow_stash_subject() {
-  [[ "$1" == *": agent-workflow backup "* ]]
-}
-
-workflow_ref_subject() {
-  [[ "$1" == agent-workflow\ backup\ * ]]
-}
-
-find_backup() {
-  local target_sha="$1"
-  local ref sha created subject
-
-  FOUND_BACKUP_METHOD=""
-  FOUND_BACKUP_REF=""
-  FOUND_BACKUP_STASH=""
-  while IFS=$'\t' read -r ref sha created; do
-    [[ "$sha" == "$target_sha" ]] || continue
-    subject="$(git show -s --format=%s "$sha")"
-    workflow_ref_subject "$subject" || continue
-    [[ -z "$FOUND_BACKUP_METHOD" ]] || fail "ambiguous backup id: $(backup_id "$target_sha")"
-    FOUND_BACKUP_METHOD=commit
-    FOUND_BACKUP_REF="$ref"
-  done < <(git for-each-ref --format='%(refname)%09%(objectname)%09%(creatordate:iso-strict)' \
-    refs/agent-workflow/backups/)
-
-  while IFS=$'\t' read -r ref sha subject created; do
-    [[ "$sha" == "$target_sha" ]] || continue
-    workflow_stash_subject "$subject" || continue
-    [[ -z "$FOUND_BACKUP_METHOD" ]] || fail "ambiguous backup id: $(backup_id "$target_sha")"
-    FOUND_BACKUP_METHOD=stash
-    FOUND_BACKUP_STASH="$ref"
-  done < <(git stash list --format='%gd%x09%H%x09%gs%x09%cI')
-
-  [[ -n "$FOUND_BACKUP_METHOD" ]]
-}
-
-list_backups() {
-  local ref sha created subject
-  local count=0
-
-  while IFS=$'\t' read -r ref sha created; do
-    subject="$(git show -s --format=%s "$sha")"
-    workflow_ref_subject "$subject" || continue
-    printf '[git] backup list item id=%s method=commit created=%s\n' \
-      "$(backup_id "$sha")" "$created"
-    ((count += 1))
-  done < <(git for-each-ref --format='%(refname)%09%(objectname)%09%(creatordate:iso-strict)' \
-    refs/agent-workflow/backups/)
-
-  while IFS=$'\t' read -r ref sha subject created; do
-    workflow_stash_subject "$subject" || continue
-    printf '[git] backup list item id=%s method=stash created=%s\n' \
-      "$(backup_id "$sha")" "$created"
-    ((count += 1))
-  done < <(git stash list --format='%gd%x09%H%x09%gs%x09%cI')
-
-  printf '[git] backup list ok count=%s\n' "$count"
-}
-
-apply_backup_id() {
-  local id="$1"
-  local sha
-  sha="$(backup_sha_from_id "$id")"
-  find_backup "$sha" || fail "backup not found: $id"
-  cd "$(git rev-parse --show-toplevel)"
-
-  if [[ "$FOUND_BACKUP_METHOD" == stash ]]; then
-    git stash apply --index "$sha" || fail "backup apply failed; backup retained: $id"
-    return 0
-  fi
-
-  git diff --binary "$sha^" "$sha" | git apply --3way --index ||
-    fail "backup apply failed; backup retained: $id"
-}
-
-delete_backup_id() {
-  local id="$1"
-  local sha current_name
-  sha="$(backup_sha_from_id "$id")"
-  find_backup "$sha" || fail "backup not found: $id"
-
-  if [[ "$FOUND_BACKUP_METHOD" == stash ]]; then
-    current_name="$(stash_name_for_sha "$sha" || true)"
-    [[ "$current_name" == "$FOUND_BACKUP_STASH" ]] || fail "backup position changed: $id"
-    git stash drop "$current_name" >/dev/null || fail "backup deletion failed: $id"
-  else
-    git update-ref -d "$FOUND_BACKUP_REF" "$sha" || fail "backup deletion failed: $id"
-  fi
-
-  if find_backup "$sha"; then
-    fail "backup deletion could not be verified: $id"
-  fi
 }

@@ -2,6 +2,7 @@ WORKFLOW_ENABLED=""
 COMMIT_MODE=""
 INTEGRATION_MODE=""
 BASE_BRANCHES_JSON="[]"
+BRANCH_MODE=""
 
 is_base_branch() {
   local branch="$1"
@@ -24,25 +25,26 @@ setting() {
 
 load_prepare_settings() {
   load_backup_settings
-  SYNC_MODE="$(setting git.sync.mode)"
-  SYNC_UPDATE_METHOD="$(setting git.sync.updateMethod)"
-  BASE_BRANCHES_JSON="$(setting git.branch.baseBranches)"
+  BRANCH_MODE="$(setting workflow.branch.mode)"
+  SYNC_MODE="$(setting workflow.sync.mode)"
+  SYNC_UPDATE_METHOD="$(setting workflow.sync.updateMethod)"
+  BASE_BRANCHES_JSON="$(setting workflow.branch.bases)"
 }
 
 load_backup_settings() {
-  BACKUP_MODE="$(setting git.backup.mode)"
-  BACKUP_METHOD="$(setting git.backup.method)"
+  BACKUP_MODE="$(setting workflow.backup.mode)"
+  BACKUP_METHOD="$(setting workflow.backup.method)"
 }
 
 load_commit_settings() {
-  COMMIT_MODE="$(setting git.commit.mode)"
+  COMMIT_MODE="$(setting workflow.commit.mode)"
 }
 
 load_delivery_settings() {
-  BASE_BRANCHES_JSON="$(setting git.branch.baseBranches)"
-  SYNC_MODE="$(setting git.sync.mode)"
-  SYNC_UPDATE_METHOD="$(setting git.sync.updateMethod)"
-  INTEGRATION_MODE="$(setting git.integration.mode)"
-  INTEGRATION_MERGE_METHOD="$(setting git.integration.mergeMethod)"
+  BASE_BRANCHES_JSON="$(setting workflow.branch.bases)"
+  SYNC_MODE="$(setting workflow.sync.mode)"
+  SYNC_UPDATE_METHOD="$(setting workflow.sync.updateMethod)"
+  INTEGRATION_MODE="$(setting workflow.delivery.mode)"
+  INTEGRATION_MERGE_METHOD="$(setting workflow.delivery.mergeMethod)"
   DELETE_AFTER_INTEGRATION="$(setting workflow.delivery.deleteBranchAfterMerge)"
 }
