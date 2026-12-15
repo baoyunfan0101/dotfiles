@@ -50,7 +50,16 @@ class WorkflowTestCase(unittest.TestCase):
         config = json.loads(path.read_text()) if path.exists() else deepcopy(DEFAULT_SETTINGS)
         config["workflow"]["enabled"] = True
         for key, value in values.items():
-            config["git"][key].update(value)
+            if key == "branch":
+                value = dict(value)
+                if "baseBranches" in value:
+                    value["bases"] = value.pop("baseBranches")
+                if "deleteAfterIntegration" in value:
+                    config["workflow"]["delivery"]["deleteBranchAfterMerge"] = value.pop(
+                        "deleteAfterIntegration")
+            if key == "integration":
+                key = "delivery"
+            config["workflow"][key].update(value)
         path.write_text(json.dumps(config))
 
     def save_settings(self, **values):

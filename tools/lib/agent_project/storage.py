@@ -7,7 +7,7 @@ import tempfile
 
 from . import fail
 from .exclude import ensure_local_exclusion, warn_if_tracked
-from .schema import DEFAULT_SETTINGS, SCHEMA, validate_structure, validate_values
+from .schema import DEFAULT_SETTINGS, SCHEMA, migrate_settings, validate_structure, validate_values
 
 
 def find_project_root():
@@ -44,6 +44,7 @@ def load_settings():
     except OSError as error:
         fail(f"cannot read {path}: {error}")
 
+    settings = migrate_settings(settings)
     validate_structure(settings, SCHEMA)
     validate_values(settings)
     return settings

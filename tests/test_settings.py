@@ -100,18 +100,18 @@ class SettingsTests(unittest.TestCase):
                     self.assertEqual(entry["values"],
                                      sorted(model["ALLOWED_VALUES"][path]))
                 self.assertIn("description", entry)
-        self.assertEqual(schema["git.commit.mode"]["default"], "autoCommitAndPush")
-        self.assertEqual(schema["git.commit.mode"]["values"],
+        self.assertEqual(schema["workflow.commit.mode"]["default"], "autoCommitAndPush")
+        self.assertEqual(schema["workflow.commit.mode"]["values"],
                          ["autoCommit", "autoCommitAndPush", "manual"])
 
     def test_schema_path_and_unknown_path(self):
-        result = self.run_project("schema", "git.integration.mode")
+        result = self.run_project("schema", "workflow.delivery.mode")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {
             "type": "enum",
             "default": "localMerge",
-            "values": ["localMerge", "pullRequest"],
-            "description": "Selects local integration or pull-request delivery.",
+            "values": ["localMerge", "pullRequest", "pullRequestAndMerge"],
+            "description": "Deliver by local merge, PR submission, or PR submission and merge.",
         })
 
         result = self.run_project("schema", "git.unknown")
@@ -202,15 +202,15 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         defaults = json.loads(result.stdout)
         self.assertIs(defaults["workflow"]["enabled"], False)
-        self.assertEqual(defaults["git"]["integration"]["mode"], "localMerge")
+        self.assertEqual(defaults["workflow"]["delivery"]["mode"], "localMerge")
 
-        self.write_config({"schemaVersion": 1, "git": {"commit": {"mode": "manual"}}})
+        self.write_config({"schemaVersion": 1, "workflow": {"commit": {"mode": "manual"}}})
         result = self.run_project("effective")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), self.complete({
-            "git": {"commit": {"mode": "manual"}},
+            "workflow": {"commit": {"mode": "manual"}},
         }))
-        self.assertEqual(self.run_project("get", "git.commit.mode").stdout, "manual\n")
+        self.assertEqual(self.run_project("get", "workflow.commit.mode").stdout, "manual\n")
 
     def test_created_project_contains_every_schema_leaf(self):
         result = self.run_project("set", "workflow.enabled", "true")
@@ -222,18 +222,73 @@ class SettingsTests(unittest.TestCase):
                 model["get_value"](settings, path)
         self.assertEqual(settings["schemaVersion"], model["SCHEMA_VERSION"])
 
+    def test_legacy_layout_preserves_values_and_migrates_on_write(self):
+        self.write_config({
+            "schemaVersion": 1,
+            "workflow": {"enabled": True},
+            "git": {
+                "backup": {"mode": "tracked", "method": "commit"},
+                "sync": {"mode": "fetch", "updateMethod": "rebase"},
+                "branch": {"baseBranches": ["main", "develop"],
+                           "deleteAfterIntegration": True},
+                "commit": {"mode": "autoCommit"},
+                "integration": {"mode": "pullRequest", "mergeMethod": "squash"},
+            },
+        }, complete=False)
+        original = self.config.read_bytes()
+        expected = {
+            "schemaVersion": 1,
+            "workflow": {
+                "enabled": True,
+                "backup": {"mode": "tracked", "method": "commit"},
+                "sync": {"mode": "fetch", "updateMethod": "rebase"},
+                "branch": {"mode": "fromBase", "bases": ["main", "develop"]},
+                "commit": {"mode": "autoCommit"},
+                "delivery": {"mode": "pullRequest", "mergeMethod": "squash",
+                             "deleteBranchAfterMerge": True},
+            },
+        }
+        result = self.run_project("effective")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), expected)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(self.run_project("get", "git.integration.mode").stdout,
+                         "pullRequest\n")
+
+        result = self.run_project("set", "workflow.branch.mode", "fromAnyBranch",
+                                  "workflow.delivery.mode", "pullRequestAndMerge")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected["workflow"]["branch"]["mode"] = "fromAnyBranch"
+        expected["workflow"]["delivery"]["mode"] = "pullRequestAndMerge"
+        self.assertEqual(json.loads(self.config.read_text()), expected)
+
+    def test_previous_delivery_cleanup_key_is_migrated(self):
+        previous = deepcopy(self.defaults)
+        delivery = previous["workflow"]["delivery"]
+        del delivery["deleteBranchAfterMerge"]
+        delivery["deleteAfterIntegration"] = True
+        self.write_config(previous, complete=False)
+
+        result = self.run_project("get", "workflow.delivery.deleteBranchAfterMerge")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "true\n")
+
     def test_generated_defaults_match_project_contract(self):
         model = runpy.run_path(str(PROJECT))
+        workflow = model["DEFAULT_SETTINGS"]["workflow"]
+        self.assertEqual(list(workflow), ["enabled", "backup", "sync", "branch",
+                                          "commit", "delivery"])
+        self.assertEqual(list(workflow["branch"]), ["mode", "bases"])
         self.assertEqual(model["DEFAULT_SETTINGS"], {
             "schemaVersion": 1,
-            "workflow": {"enabled": False},
-            "git": {
+            "workflow": {
+                "enabled": False,
                 "sync": {"mode": "update", "updateMethod": "ffOnly"},
                 "backup": {"mode": "all", "method": "stash"},
                 "commit": {"mode": "autoCommitAndPush"},
-                "branch": {"baseBranches": ["main"],
-                           "deleteAfterIntegration": False},
-                "integration": {"mode": "localMerge", "mergeMethod": "mergeCommit"},
+                "branch": {"mode": "fromBase", "bases": ["main"]},
+                "delivery": {"mode": "localMerge", "mergeMethod": "mergeCommit",
+                             "deleteBranchAfterMerge": False},
             },
         })
 
@@ -243,7 +298,7 @@ class SettingsTests(unittest.TestCase):
         model = runpy.run_path(str(PROJECT))
         loader = model["load_settings"]
         changed_defaults = deepcopy(self.defaults)
-        changed_defaults["git"]["integration"]["mode"] = "pullRequest"
+        changed_defaults["workflow"]["delivery"]["mode"] = "pullRequest"
         with mock.patch.dict(loader.__globals__, {
             "config_path": lambda: self.config,
             "DEFAULT_SETTINGS": changed_defaults,
@@ -257,23 +312,23 @@ class SettingsTests(unittest.TestCase):
         for arguments in (
             ("effective",),
             ("get", "workflow.enabled"),
-            ("set", "git.commit.mode", "manual"),
+            ("set", "workflow.commit.mode", "manual"),
             ("unset", "workflow.enabled"),
         ):
             with self.subTest(arguments=arguments):
                 result = self.run_project(*arguments)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("missing setting: git", result.stderr)
+                self.assertIn("missing setting: workflow.backup", result.stderr)
                 self.assertEqual(self.config.read_bytes(), before)
 
     def test_removed_commit_mode_is_rejected_without_migration(self):
-        self.write_config({"schemaVersion": 1, "git": {"commit": {"mode": "automatic"}}})
+        self.write_config({"schemaVersion": 1, "workflow": {"commit": {"mode": "automatic"}}})
         before = self.config.read_bytes()
 
         result = self.run_project("effective")
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("git.commit.mode must be one of: autoCommit, autoCommitAndPush, manual",
+        self.assertIn("workflow.commit.mode must be one of: autoCommit, autoCommitAndPush, manual",
                       result.stderr)
         self.assertEqual(self.config.read_bytes(), before)
 
@@ -437,20 +492,20 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(self.exclude.exists())
 
     def test_set_creates_complete_config_and_unset_restores_default(self):
-        result = self.run_project("set", "git.commit.mode", "manual")
+        result = self.run_project("set", "workflow.commit.mode", "manual")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(self.config.read_text()),
-            self.complete({"git": {"commit": {"mode": "manual"}}}),
+            self.complete({"workflow": {"commit": {"mode": "manual"}}}),
         )
-        self.assertEqual(self.run_project("get", "git.commit.mode").stdout, "manual\n")
+        self.assertEqual(self.run_project("get", "workflow.commit.mode").stdout, "manual\n")
 
-        result = self.run_project("unset", "git.commit.mode")
+        result = self.run_project("unset", "workflow.commit.mode")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.config.read_text()), self.defaults)
-        self.assertEqual(self.run_project("get", "git.commit.mode").stdout, "autoCommitAndPush\n")
+        self.assertEqual(self.run_project("get", "workflow.commit.mode").stdout, "autoCommitAndPush\n")
 
-        result = self.run_project("unset", "git.commit.mode")
+        result = self.run_project("unset", "workflow.commit.mode")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skip", result.stdout)
 
@@ -458,16 +513,16 @@ class SettingsTests(unittest.TestCase):
         result = self.run_project(
             "set",
             "workflow.enabled", "true",
-            "git.integration.mode", "pullRequest",
-            "git.commit.mode", "manual",
+            "workflow.delivery.mode", "pullRequest",
+            "workflow.commit.mode", "manual",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "[project] set ok count=3\n")
         self.assertEqual(json.loads(self.config.read_text()), self.complete({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {
-                "integration": {"mode": "pullRequest"},
+            "workflow": {
+                "enabled": True,
+                "delivery": {"mode": "pullRequest"},
                 "commit": {"mode": "manual"},
             },
         }))
@@ -476,40 +531,40 @@ class SettingsTests(unittest.TestCase):
     def test_batch_set_preserves_unrelated_values(self):
         self.write_config({
             "schemaVersion": 1,
-            "workflow": {"enabled": False},
-            "git": {"sync": {"mode": "none"}},
+            "workflow": {
+                "enabled": False,"sync": {"mode": "none"}},
         })
         result = self.run_project(
             "set", "workflow.enabled", "true",
-            "git.integration.mode", "pullRequest",
+            "workflow.delivery.mode", "pullRequest",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.config.read_text()), self.complete({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {
+            "workflow": {
+                "enabled": True,
                 "sync": {"mode": "none"},
-                "integration": {"mode": "pullRequest"},
+                "delivery": {"mode": "pullRequest"},
             },
         }))
 
     def test_batch_set_invalid_first_middle_and_final_leave_file_unchanged(self):
         self.write_config({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {
+            "workflow": {
+                "enabled": True,
                 "commit": {"mode": "manual"},
-                "branch": {"baseBranches": []},
+                "branch": {"bases": []},
             },
         })
         before = self.config.read_bytes()
         cases = (
-            (("unknown.setting", "x", "git.commit.mode", "automatic"),
+            (("unknown.setting", "x", "workflow.commit.mode", "automatic"),
              "unknown setting"),
-            (("git.commit.mode", "automatic"), "must be one of"),
-            (("workflow.enabled", "false", "git.integration.mode", "invalid"),
+            (("workflow.commit.mode", "automatic"), "must be one of"),
+            (("workflow.enabled", "false", "workflow.delivery.mode", "invalid"),
              "must be one of"),
-            (("git.branch.baseBranches", '["main","main"]', "workflow.enabled", "false"),
+            (("workflow.branch.bases", '["main","main"]', "workflow.enabled", "false"),
              "must not contain duplicates"),
         )
         for arguments, error in cases:
@@ -523,7 +578,7 @@ class SettingsTests(unittest.TestCase):
     def test_invalid_batch_set_does_not_create_file(self):
         result = self.run_project(
             "set", "workflow.enabled", "true",
-            "git.integration.mode", "invalid",
+            "workflow.delivery.mode", "invalid",
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.config.exists())
@@ -532,33 +587,31 @@ class SettingsTests(unittest.TestCase):
     def test_batch_unset_restores_defaults_and_preserves_unrelated_values(self):
         self.write_config({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {
-                "integration": {"mode": "pullRequest", "mergeMethod": "squash"},
+            "workflow": {
+                "enabled": True,
+                "delivery": {"mode": "pullRequest", "mergeMethod": "squash"},
                 "commit": {"mode": "manual"},
             },
         })
         result = self.run_project(
-            "unset", "git.integration.mode", "git.integration.mergeMethod",
+            "unset", "workflow.delivery.mode", "workflow.delivery.mergeMethod",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "[project] unset ok count=2\n")
         self.assertEqual(json.loads(self.config.read_text()), self.complete({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {"commit": {"mode": "manual"}},
+            "workflow": {"enabled": True, "commit": {"mode": "manual"}},
         }))
 
     def test_batch_unset_unknown_path_or_invalid_result_preserves_file(self):
         self.write_config({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {"branch": {"baseBranches": []}},
+            "workflow": {"enabled": True, "branch": {"bases": []}},
         })
         before = self.config.read_bytes()
         for arguments, error in (
             (("git.unknown", "workflow.enabled"), "unknown setting"),
-            (("git.unknown", "git.branch.baseBranches"), "unknown setting"),
+            (("git.unknown", "workflow.branch.bases"), "unknown setting"),
             (("schemaVersion", "workflow.enabled"), "unknown setting"),
         ):
             with self.subTest(arguments=arguments):
@@ -569,29 +622,29 @@ class SettingsTests(unittest.TestCase):
 
     def test_set_parses_schema_types(self):
         self.assertEqual(
-            self.run_project("set", "git.branch.deleteAfterIntegration", "true").returncode,
+            self.run_project("set", "workflow.delivery.deleteBranchAfterMerge", "true").returncode,
             0,
         )
         self.assertEqual(
-            self.run_project("set", "git.branch.baseBranches", '["main","develop"]').returncode,
+            self.run_project("set", "workflow.branch.bases", '["main","develop"]').returncode,
             0,
         )
         config = json.loads(self.config.read_text())
-        self.assertIs(config["git"]["branch"]["deleteAfterIntegration"], True)
-        self.assertEqual(config["git"]["branch"]["baseBranches"], ["main", "develop"])
+        self.assertIs(config["workflow"]["delivery"]["deleteBranchAfterMerge"], True)
+        self.assertEqual(config["workflow"]["branch"]["bases"], ["main", "develop"])
 
     def test_invalid_set_does_not_write_invalid_configuration(self):
-        result = self.run_project("set", "git.integration.mode", "invalid")
+        result = self.run_project("set", "workflow.delivery.mode", "invalid")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must be one of", result.stderr)
         self.assertFalse(self.config.exists())
 
-        result = self.run_project("set", "git.branch.deleteAfterIntegration", "yes")
+        result = self.run_project("set", "workflow.delivery.deleteBranchAfterMerge", "yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("true or false", result.stderr)
         self.assertFalse(self.config.exists())
 
-        result = self.run_project("set", "git.branch.baseBranches", "main")
+        result = self.run_project("set", "workflow.branch.bases", "main")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("valid JSON", result.stderr)
         self.assertFalse(self.config.exists())
@@ -625,15 +678,14 @@ class SettingsTests(unittest.TestCase):
     def test_invalid_mutations_preserve_existing_settings(self):
         self.write_config({
             "schemaVersion": 1,
-            "workflow": {"enabled": True},
-            "git": {"branch": {"baseBranches": []}},
+            "workflow": {"enabled": True, "branch": {"bases": []}},
         })
         before = self.config.read_bytes()
         for arguments in (
             ("set", "workflow.enabled", "yes"),
-            ("set", "git.integration.mode", "invalid"),
-            ("set", "git.branch.baseBranches", '["main",1]'),
-            ("set", "git.branch.baseBranches", '["main","main"]'),
+            ("set", "workflow.delivery.mode", "invalid"),
+            ("set", "workflow.branch.bases", '["main",1]'),
+            ("set", "workflow.branch.bases", '["main","main"]'),
             ("set", "git.unknown", "value"),
             ("unset", "git.unknown"),
         ):
@@ -692,13 +744,12 @@ class SettingsTests(unittest.TestCase):
             ({"schemaVersion": 1, "workflow": {"enabled": "true"}}, "invalid type"),
             ({"schemaVersion": 2}, "unsupported schemaVersion"),
             ({"schemaVersion": 1, "unknown": True}, "unknown setting"),
-            ({"schemaVersion": 1, "git": {"commit": {"mode": "bad"}}}, "must be one of"),
-            ({"schemaVersion": 1, "workflow": {"enabled": True}}, "missing setting: git"),
+            ({"schemaVersion": 1, "workflow": {"commit": {"mode": "bad"}}}, "must be one of"),
+            ({"schemaVersion": 1, "workflow": {"enabled": True}}, "missing setting: workflow.backup"),
         ):
             with self.subTest(config=config):
-                raw = not config or "unknown" in config or (
-                    "git" not in config and config.get("workflow", {}).get("enabled") is True
-                )
+                workflow = config.get("workflow", {})
+                raw = not config or "unknown" in config or workflow.get("enabled") is True
                 self.write_config(config, complete=not raw)
                 result = self.run_project("effective")
                 self.assertNotEqual(result.returncode, 0)

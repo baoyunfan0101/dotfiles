@@ -23,20 +23,20 @@ Show the complete effective configuration or one value:
 ```bash
 agent-project effective
 agent-project get workflow.enabled
-agent-project get git.branch.baseBranches
+agent-project get workflow.branch.bases
 ```
 
 Set a value:
 
 ```bash
 agent-project set workflow.enabled true
-agent-project set git.integration.mode pullRequest
+agent-project set workflow.delivery.mode pullRequest
 ```
 
 `set` parses the schema type, validates the complete configuration, and creates `.ai/project.json` from the current defaults when needed. Booleans use `true` or `false`; lists use JSON, for example:
 
 ```bash
-agent-project set git.branch.baseBranches '["main","develop"]'
+agent-project set workflow.branch.bases '["main","develop"]'
 ```
 
 Writes use a temporary file in `.ai/` followed by atomic replacement. Invalid changes leave the existing configuration untouched.
@@ -44,7 +44,7 @@ Writes use a temporary file in `.ai/` followed by atomic replacement. Invalid ch
 Reset a value to the current built-in default:
 
 ```bash
-agent-project unset git.integration.mode
+agent-project unset workflow.delivery.mode
 ```
 
 `unset` writes the default value explicitly. It never removes a required field, and `schemaVersion` is managed internally.
@@ -54,15 +54,15 @@ Related settings can be changed in one operation. Each path and value is parsed 
 ```bash
 agent-project set \
   workflow.enabled true \
-  git.integration.mode pullRequest \
-  git.commit.mode manual
+  workflow.delivery.mode pullRequest \
+  workflow.commit.mode manual
 
-agent-project unset git.branch.baseBranches git.integration.mergeMethod
+agent-project unset workflow.branch.bases workflow.delivery.mergeMethod
 ```
 
 Single-setting `set` and `unset` remain supported. An agent can translate a natural-language request into these commands; the CLI does not parse natural language.
 
-`project.json` stores the complete configuration, including `schemaVersion`. `effective` returns that file when it exists or the current built-in defaults when it does not. Existing project behavior does not change when built-in defaults change.
+`project.json` stores the complete configuration, including `schemaVersion`. `effective` shows the canonical layout or the built-in defaults when no file exists. Complete schema 1 files with a top-level `git` group are converted in memory. The next successful `set` or `unset` writes the new layout, preserving existing settings and filling in `workflow.branch.mode = fromBase`. The schema version stays at 1.
 
 ## Default configuration
 
@@ -70,27 +70,28 @@ Single-setting `set` and `unset` remain supported. An agent can translate a natu
 {
   "schemaVersion": 1,
   "workflow": {
-    "enabled": false
-  },
-  "git": {
-    "sync": {
-      "mode": "update",
-      "updateMethod": "ffOnly"
-    },
+    "enabled": false,
     "backup": {
       "mode": "all",
       "method": "stash"
     },
+    "sync": {
+      "mode": "update",
+      "updateMethod": "ffOnly"
+    },
+    "branch": {
+      "mode": "fromBase",
+      "bases": [
+        "main"
+      ]
+    },
     "commit": {
       "mode": "autoCommitAndPush"
     },
-    "branch": {
-      "baseBranches": ["main"],
-      "deleteAfterIntegration": false
-    },
-    "integration": {
+    "delivery": {
       "mode": "localMerge",
-      "mergeMethod": "mergeCommit"
+      "mergeMethod": "mergeCommit",
+      "deleteBranchAfterMerge": false
     }
   }
 }
@@ -101,11 +102,11 @@ Single-setting `set` and `unset` remain supported. An agent can translate a natu
 | Area | Purpose |
 |---|---|
 | `workflow` | Whether this repository uses `git-workflow`. |
-| `git.sync` | Repository synchronization during `prepare` and local integration. |
-| `git.backup` | Save selected local changes before discarding them. |
-| `git.commit` | Commit and push policy. |
-| `git.branch` | Allowed bases and branch cleanup after integration. |
-| `git.integration` | Local integration or pull-request delivery, and merge method. |
+| `workflow.backup` | Save selected local changes before discarding them. |
+| `workflow.sync` | Repository synchronization during `prepare` and local integration. |
+| `workflow.branch` | Branch policy and configured bases. |
+| `workflow.commit` | Commit and push policy. |
+| `workflow.delivery` | Delivery mode, merge method, and cleanup. |
 
 ### `schemaVersion`
 
@@ -164,59 +165,11 @@ agent-project unset workflow.enabled
 
 When disabled, development and delivery commands return `skip reason=workflow-disabled`. Delivery-specific checks such as GitHub CLI authentication are not performed.
 
-## Git synchronization
-
-### `git.sync.mode`
-
-Controls automatic synchronization during new branch preparation, explicit branch continuation, and local integration. After a successful PR merge, the base is always fetched and fast-forwarded to the remote result.
-
-This setting does not control an explicit `git-workflow sync`; that command always fetches and permits only a fast-forward of the checked-out base.
-
-Default:
-
-```json
-"update"
-```
-
-Supported values:
-
-| Value | Meaning |
-|---|---|
-| `"none"` | Do not contact or synchronize with the remote repository; a new branch starts from the local base. |
-| `"fetch"` | Fetch remote information without advancing the local branch; a new branch starts from the local base. |
-| `"update"` | Fetch and update the local branch; new branch preparation fast-forwards the base, while continuation uses `git.sync.updateMethod`. |
-
-With `"update"`, continuation skips synchronization when the working branch has no upstream. A configured upstream must be valid.
-
-### `git.sync.updateMethod`
-
-Controls how the current branch is updated from its upstream when:
-
-```json
-"git.sync.mode": "update"
-```
-
-Default:
-
-```json
-"ffOnly"
-```
-
-Supported values:
-
-| Value | Meaning |
-|---|---|
-| `"ffOnly"` | Update only when a fast-forward merge is possible. The workflow fails if the local and upstream histories have diverged. |
-| `"rebase"` | Rebase local commits onto the upstream branch. |
-| `"merge"` | Merge the upstream branch into the current branch. |
-
-This setting has no effect when `git.sync.mode` is `"none"` or `"fetch"`.
-
 ## Git backup
 
 Before synchronization or branch creation, `git-workflow prepare` saves and verifies a persistent local backup, then discards the selected changes. It does not automatically apply backups, even if preparation later fails. Bootstrap is the explicit initialization operation for an unborn repository and preserves all unselected files.
 
-### `git.backup.mode`
+### `workflow.backup.mode`
 
 Controls which local changes are backed up and discarded by `prepare` or `git-workflow backup create`.
 
@@ -237,7 +190,7 @@ Supported values:
 
 Ignored files are not included as untracked files.
 
-### `git.backup.method`
+### `workflow.backup.method`
 
 Controls how the selected local changes are preserved.
 
@@ -261,12 +214,104 @@ Both manual creation and `prepare` use the same backup mechanism. Backups remain
 This setting has no effect when:
 
 ```json
-"git.backup.mode": "none"
+"workflow.backup.mode": "none"
 ```
+
+## Git synchronization
+
+### `workflow.sync.mode`
+
+Controls automatic synchronization during new branch preparation, explicit branch continuation, and local integration. After a successful PR merge, the base is always fetched and fast-forwarded to the remote result.
+
+This setting does not control an explicit `git-workflow sync`; that command always fetches and permits only a fast-forward of the checked-out base.
+
+Default:
+
+```json
+"update"
+```
+
+Supported values:
+
+| Value | Meaning |
+|---|---|
+| `"none"` | Do not contact or synchronize with the remote repository; a new branch starts from the local base. |
+| `"fetch"` | Fetch remote information without advancing the local branch; a new branch starts from the local base. |
+| `"update"` | Fetch and update the local branch; new branch preparation fast-forwards the base, while continuation uses `workflow.sync.updateMethod`. |
+
+With `"update"`, continuation skips synchronization when the working branch has no upstream. A configured upstream must be valid.
+
+### `workflow.sync.updateMethod`
+
+Controls how the current branch is updated from its upstream when:
+
+```json
+"workflow.sync.mode": "update"
+```
+
+Default:
+
+```json
+"ffOnly"
+```
+
+Supported values:
+
+| Value | Meaning |
+|---|---|
+| `"ffOnly"` | Update only when a fast-forward merge is possible. The workflow fails if the local and upstream histories have diverged. |
+| `"rebase"` | Rebase local commits onto the upstream branch. |
+| `"merge"` | Merge the upstream branch into the current branch. |
+
+This setting has no effect when `workflow.sync.mode` is `"none"` or `"fetch"`.
+
+## Git branches
+
+Start an independent task with `git-workflow prepare --branch-name <name>`. The command uses the sole configured base, or accepts `--base <base>` when several are configured, applies `workflow.sync.mode`, and creates the new branch from the local base HEAD. Use `git-workflow prepare --continue` only when intentionally continuing the checked-out working branch. The checked-out branch alone never establishes continuation intent. PR state does not control branch reuse. A working branch may contain multiple logical-subtask commits when continuation is explicitly requested. A Task Spec does not authorize delivery. Delivery resolves its base when requested.
+
+Use `git-workflow sync` to update an existing, checked-out base branch from its configured remote tracking branch, such as after a PR has been merged remotely. The working tree must be clean. Sync fetches the remote state, fast-forwards the local base when possible, and succeeds without changing history when already current. It rejects ahead or diverged local history; it never merges or rebases. For a post-merge update, run `git-workflow branch switch main` and then `git-workflow sync`.
+
+For a genuinely empty repository, run `git-workflow bootstrap [--base <base>] --message "<initial message>" -- <paths>...` (or use `--all`) first. It commits selected files on the configured base and pushes that branch before any working branch is created. `--all` follows Git's effective ignore rules. If several bases are configured, specify `--base`; the command rejects ambiguous configuration. This explicit operation runs in manual commit mode too. Then use the normal `prepare -> edit -> commit*` development flow. Direct ordinary commits to configured bases remain prohibited, and delivery still requires separate authorization.
+
+Before development advances, `git-workflow bootstrap --amend --message "Initial commit" --all` can correct the single published root commit. The command requires the base to be the only local and remote branch, with no tags, and uses an exact remote lease. Branch protection may reject the rewritten commit. A failed publication leaves the amended commit local and can be retried with `git-workflow bootstrap --retry-amend`; ordinary base-branch amendments remain prohibited.
+
+### `workflow.branch.mode`
+
+The default is `fromBase`. These policies define allowed operations. Task context
+determines whether to continue the checked-out branch or create a new one.
+
+| Value | Source for new branches | Ordinary commits |
+| --- | --- | --- |
+| `fromBase` | A configured base | Working branches only |
+| `fromAnyBranch` | A configured base or an existing working branch | Working branches only |
+| `directCommit` | A configured base | Working branches or a configured base |
+
+The configuration accepts these values now. The existing commands keep their
+previous branch behavior until the workflow entry points are updated.
+
+### `workflow.branch.bases`
+
+Defines the bases allowed for new work and delivery.
+
+Default:
+
+```json
+["main"]
+```
+
+Example:
+
+```json
+["main", "develop"]
+```
+
+Each entry must be a unique, non-empty string.
+
+New work uses the sole configured base, or requires explicit `--base` when several are configured. Delivery uses explicit `--base`, then an existing PR's base for PR operations, then the sole configured base. Multiple possibilities require `--base`; bases outside this list are rejected. A configured base branch cannot itself be delivered.
 
 ## Git commits
 
-### `git.commit.mode`
+### `workflow.commit.mode`
 
 Controls how Shell handles ordinary workflow commits, including amendments, and whether it pushes them.
 
@@ -301,57 +346,6 @@ git-workflow push --override-manual
 
 A manually overridden commit is not automatically pushed. `bootstrap`, local integration, and PR submission keep their own publication behavior.
 
-## Git branches
-
-Start an independent task with `git-workflow prepare --branch-name <name>`. The command uses the sole configured base, or accepts `--base <base>` when several are configured, applies `git.sync.mode`, and creates the new branch from the local base HEAD. Use `git-workflow prepare --continue` only when intentionally continuing the checked-out working branch. The checked-out branch alone never establishes continuation intent. PR state does not control branch reuse. A working branch may contain multiple logical-subtask commits when continuation is explicitly requested. A Task Spec does not authorize delivery. Delivery resolves its base when requested.
-
-Use `git-workflow sync` to update an existing, checked-out base branch from its configured remote tracking branch, such as after a PR has been merged remotely. The working tree must be clean. Sync fetches the remote state, fast-forwards the local base when possible, and succeeds without changing history when already current. It rejects ahead or diverged local history; it never merges or rebases. For a post-merge update, run `git-workflow branch switch main` and then `git-workflow sync`.
-
-For a genuinely empty repository, run `git-workflow bootstrap [--base <base>] --message "<initial message>" -- <paths>...` (or use `--all`) first. It commits selected files on the configured base and pushes that branch before any working branch is created. `--all` follows Git's effective ignore rules. If several bases are configured, specify `--base`; the command rejects ambiguous configuration. This explicit operation runs in manual commit mode too. Then use the normal `prepare -> edit -> commit*` development flow. Direct ordinary commits to configured bases remain prohibited, and delivery still requires separate authorization.
-
-Before development advances, `git-workflow bootstrap --amend --message "Initial commit" --all` can correct the single published root commit. The command requires the base to be the only local and remote branch, with no tags, and uses an exact remote lease. Branch protection may reject the rewritten commit. A failed publication leaves the amended commit local and can be retried with `git-workflow bootstrap --retry-amend`; ordinary base-branch amendments remain prohibited.
-
-### `git.branch.baseBranches`
-
-Defines the bases allowed for new work and delivery.
-
-Default:
-
-```json
-["main"]
-```
-
-Example:
-
-```json
-["main", "develop"]
-```
-
-Each entry must be a unique, non-empty string.
-
-New work uses the sole configured base, or requires explicit `--base` when several are configured. Delivery uses explicit `--base`, then an existing PR's base for PR operations, then the sole configured base. Multiple possibilities require `--base`; bases outside this list are rejected. A configured base branch cannot itself be delivered.
-
-### `git.branch.deleteAfterIntegration`
-
-Controls whether the working branch is deleted after successful local integration or PR merge.
-
-Default:
-
-```json
-false
-```
-
-Supported values:
-
-| Value | Meaning |
-|---|---|
-| `false` | Keep the working branch after integration. |
-| `true` | Delete the integrated working branch locally and delete its remote branch when the remote branch exists. |
-
-This setting applies to both integration modes. PR submission keeps the branch.
-
-When squash integration is used, the local working branch is force-deleted because its commits are not direct ancestors of the resulting squash commit.
-
 ## Delivery
 
 Delivery requires explicit user authorization:
@@ -366,9 +360,9 @@ Use `pr submit` only when the user requests PR submission or an update, `pr merg
 
 Delivery requires a non-base current branch, a resolvable configured base, and a clean working tree. Successful integration syncs the base and applies branch cleanup.
 
-### `git.integration.mode`
+### `workflow.delivery.mode`
 
-Selects local integration or pull-request delivery.
+Selects the endpoint of delivery.
 
 Default:
 
@@ -381,7 +375,8 @@ Supported values:
 | Value | Meaning |
 |---|---|
 | `"localMerge"` | Check out the original base branch, synchronize it, integrate the working branch locally, and push the resulting base branch. |
-| `"pullRequest"` | `pr submit` creates or updates a PR; separately authorized `pr merge` merges it. |
+| `"pullRequest"` | Create or update a PR and stop. |
+| `"pullRequestAndMerge"` | Create or update a PR and proceed to merge, subject to repository requirements. This value is reserved until the delivery entry point is updated. |
 
 PR commands require `gh` and authentication. Development commands do not. `merge` rejects pullRequest mode; PR commands reject localMerge mode.
 
@@ -391,7 +386,7 @@ In `pullRequest` mode, successful pushes to a working branch with an existing op
 
 `pr merge` requires an existing open PR and never creates one or enables auto-merge. It rejects merge queues, checks that the PR head matches the current commit, and confirms the PR has merged before syncing the base and cleaning up.
 
-### `git.integration.mergeMethod`
+### `workflow.delivery.mergeMethod`
 
 Controls how local integration and explicitly authorized PR merges integrate the working branch.
 
@@ -420,3 +415,24 @@ git-workflow merge \
 ```
 
 For PR merging, `mergeCommit` maps to `gh pr merge --merge` and `squash` maps to `gh pr merge --squash`.
+
+### `workflow.delivery.deleteBranchAfterMerge`
+
+Controls whether the working branch is deleted after successful local integration or PR merge.
+
+Default:
+
+```json
+false
+```
+
+Supported values:
+
+| Value | Meaning |
+|---|---|
+| `false` | Keep the working branch after integration. |
+| `true` | Delete the integrated working branch locally and delete its remote branch when the remote branch exists. |
+
+This setting applies to both integration modes. PR submission keeps the branch.
+
+When squash integration is used, the local working branch is force-deleted because its commits are not direct ancestors of the resulting squash commit.

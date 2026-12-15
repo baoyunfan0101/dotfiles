@@ -31,7 +31,7 @@ class BackupTests(unittest.TestCase):
         (self.repo / "tracked").write_text("original\n")
         self.config = deepcopy(DEFAULT_SETTINGS)
         self.config["workflow"]["enabled"] = True
-        self.config["git"]["sync"]["mode"] = "none"
+        self.config["workflow"]["sync"]["mode"] = "none"
         self.save_config()
         self.git("add", ".")
         self.git("commit", "-qm", "Initial")
@@ -61,7 +61,7 @@ class BackupTests(unittest.TestCase):
                 self.git("push", "-q", "origin", "main")
 
     def set_backup(self, method, mode="all"):
-        self.config["git"]["backup"].update(
+        self.config["workflow"]["backup"].update(
             method=method, mode=mode)
         self.save_config(commit=True)
 
@@ -252,7 +252,7 @@ class BackupTests(unittest.TestCase):
     def test_prepare_failure_retains_backup_without_applying(self):
         for method in ("stash", "commit"):
             with self.subTest(method=method):
-                self.config["git"]["sync"]["mode"] = "update"
+                self.config["workflow"]["sync"]["mode"] = "update"
                 self.set_backup(method)
                 self.selected_changes()
                 self.git("remote", "remove", "origin")
@@ -449,7 +449,7 @@ class BackupTests(unittest.TestCase):
     def test_continue_sync_failure_retains_backup_without_applying(self):
         for method in ("stash", "commit"):
             with self.subTest(method=method):
-                self.config["git"]["sync"]["mode"] = "fetch"
+                self.config["workflow"]["sync"]["mode"] = "fetch"
                 self.set_backup(method)
                 branch = f"feat/continue-{method}"
                 self.run_cli("prepare", "--base", "main", "--branch-name", branch)

@@ -1,29 +1,28 @@
 {
   "schemaVersion": 1,
   "workflow": {
-    "enabled": true
-  },
-  "git": {
-    "sync": {
-      "mode": "update",
-      "updateMethod": "ffOnly"
-    },
+    "enabled": true,
     "backup": {
       "mode": "all",
       "method": "stash"
     },
+    "sync": {
+      "mode": "update",
+      "updateMethod": "ffOnly"
+    },
+    "branch": {
+      "mode": "fromBase",
+      "bases": [
+        "main"
+      ]
+    },
     "commit": {
       "mode": "autoCommitAndPush"
     },
-    "branch": {
-      "baseBranches": [
-        "main"
-      ],
-      "deleteAfterIntegration": false
-    },
-    "integration": {
+    "delivery": {
       "mode": "pullRequest",
-      "mergeMethod": "mergeCommit"
+      "mergeMethod": "mergeCommit",
+      "deleteBranchAfterMerge": false
     }
   }
 }

@@ -44,5 +44,5 @@ load_delivery_settings() {
   SYNC_UPDATE_METHOD="$(setting git.sync.updateMethod)"
   INTEGRATION_MODE="$(setting git.integration.mode)"
   INTEGRATION_MERGE_METHOD="$(setting git.integration.mergeMethod)"
-  DELETE_AFTER_INTEGRATION="$(setting git.branch.deleteAfterIntegration)"
+  DELETE_AFTER_INTEGRATION="$(setting workflow.delivery.deleteBranchAfterMerge)"
 }

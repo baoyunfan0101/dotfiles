@@ -64,8 +64,8 @@ class PreflightTests(unittest.TestCase):
         directory.mkdir(exist_ok=True)
         settings = deepcopy(DEFAULT_SETTINGS)
         settings["workflow"]["enabled"] = True
-        settings["git"]["sync"]["mode"] = sync
-        settings["git"]["integration"]["mode"] = mode
+        settings["workflow"]["sync"]["mode"] = sync
+        settings["workflow"]["delivery"]["mode"] = mode
         (directory / "project.json").write_text(json.dumps(settings))
 
     def prepare(self):
@@ -154,7 +154,7 @@ class PreflightTests(unittest.TestCase):
     def test_disabled_workflow_skips_before_delivery_preflight(self):
         directory = self.repo / ".ai"
         settings = deepcopy(DEFAULT_SETTINGS)
-        settings["git"]["integration"]["mode"] = "pullRequest"
+        settings["workflow"]["delivery"]["mode"] = "pullRequest"
         (directory / "project.json").write_text(json.dumps(settings))
 
         for action in CORE_ACTIONS:
@@ -184,7 +184,7 @@ class PreflightTests(unittest.TestCase):
             else:
                 settings = deepcopy(DEFAULT_SETTINGS)
                 settings["workflow"]["enabled"] = enabled
-                settings["git"]["integration"]["mode"] = "pullRequest"
+                settings["workflow"]["delivery"]["mode"] = "pullRequest"
                 config.write_text(json.dumps(settings))
             before = {str(p.relative_to(self.repo)): p.read_bytes()
                       for p in self.repo.rglob("*") if p.is_file()}
@@ -308,7 +308,7 @@ class PreflightTests(unittest.TestCase):
         self.configure("pullRequest")
         path = self.repo / ".ai/project.json"
         config = json.loads(path.read_text())
-        config["git"]["commit"] = {"mode": "manual"}
+        config["workflow"]["commit"] = {"mode": "manual"}
         path.write_text(json.dumps(config))
         for action in ("commit", "push"):
             result = self.run_action(action)
