@@ -14,13 +14,13 @@ Before modifying project files, check whether the current directory is inside a 
 
 If no Git repository is detected, warn the user and recommend creating one before proceeding. This warning is mandatory regardless of permissions or approval settings.
 
-Without Git history, do not perform rollback or any attempt to recover a previous file state based on model inference.
-
 ## Rules
 
 Resolve rule paths relative to `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/rules/`.
 
 - For questions from the user, read `reply/README.md` and load the matching rules.
+- To create or update a pull request, read `pull-request.md`.
+- For rollback or recovery, read `rollback.md`.
 - For requested file creation or edits, use the matching index under `files/`
   by file purpose and language when available.
 

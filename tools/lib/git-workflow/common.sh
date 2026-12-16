@@ -8,6 +8,7 @@ Usage:
   git-workflow commit [--override-manual] --message MESSAGE (--all | -- PATH...)
   git-workflow commit --amend [--message MESSAGE] (--all | -- PATH...)
   git-workflow deliver [--base BRANCH] [--message MESSAGE] [--stay]
+                       [--title TITLE] [--body-file PATH]
 
 Commands:
   prepare  Back up selected changes, sync, then start or continue work.
@@ -28,6 +29,8 @@ Deliver:
   --base BRANCH       Select an allowed target.
   --message MESSAGE   Override the local merge message.
   --stay              Stay on the working branch after PR submission without merging.
+  --title TITLE       Set the title in PR delivery modes.
+  --body-file PATH    Set the description in PR delivery modes.
 EOF
 }
 

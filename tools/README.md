@@ -34,5 +34,9 @@ In `pullRequest` mode, delivery ends after creating or updating a PR. In
 local base only after GitHub confirms it. `localMerge` delivers from the local
 repository. Branch cleanup only runs after a confirmed merge.
 
+To supply PR metadata, use `deliver --title <title> --body-file <path>`.
+See the [PR format](../rules/pull-request.md). Future pushes preserve
+an authored description.
+
 Use Git for initialization, separate pushes, branch management and history
 editing. Use `git-workflow --help` for arguments.

@@ -74,37 +74,8 @@ the appropriate Git or hosting operation for that explicit exception.
 Before delivering a branch based on another work branch, verify which commits
 the delivery would include and flag any unfinished dependency.
 
-Follow the repository's existing PR title and description style when available; otherwise, use the default PR format below.
-
-```text
-<type>: <concise-summary>
-```
-
-with:
-
-```md
-## Summary
-
-- <summary-item>
-
-## Verification
-
-- <verification-item>
-```
-
-Use the format in both PR modes. Summarize the whole PR and report the
-verification actually performed. Preserve unrelated content in an existing
-PR description.
-
-## Rollback
-
-- When asked to roll back to a commit, use Git history.
-- When asked to roll back to before a commit or Codex turn, prefer the matching snapshot.
-  - Match `.codex-safety/<thread-id>/<turn-id>/` to the requested Codex task or turn metadata.
-  - Inspect `meta.txt`, `head.txt`, and `status.txt` first.
-  - Restore tracked changes from `worktree.patch` and `index.patch`.
-  - Restore untracked files from `untracked.tar` when present.
-- Do not reconstruct previous file states from memory.
+Follow the [pull request rules](pull-request.md) in both PR modes. Supply the
+title and description with `deliver --title <title> --body-file <path>`.
 
 ## Other Git operations
 
@@ -114,6 +85,8 @@ Respect the configured base branch policy. Preserve a recovery path before
 discarding changes or rewriting history. Do not overwrite published history
 without authorization and an exact expected remote commit. Report partial
 successes accurately.
+
+## Reporting
 
 - Emit each workflow event log immediately when the event happens.
 - Repeat all workflow event logs only at the start of the final summary as a Markdown blockquote.

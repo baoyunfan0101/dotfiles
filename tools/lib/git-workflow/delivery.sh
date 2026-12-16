@@ -2,6 +2,8 @@ INTEGRATION_MERGE_METHOD=""
 DELETE_AFTER_INTEGRATION=false
 INTEGRATION_MESSAGE=""
 PR_TITLE=""
+PR_REQUESTED_TITLE=""
+PR_BODY_FILE=""
 INTEGRATION_BRANCH_DELETED=false
 DELIVERY_BASE=""
 PR_STAY=false
@@ -25,6 +27,16 @@ parse_delivery_args() {
       --stay)
         PR_STAY=true
         shift
+        ;;
+      --title)
+        [[ $# -ge 2 && -n "$2" ]] || fail "missing value for --title"
+        PR_REQUESTED_TITLE="$2"
+        shift 2
+        ;;
+      --body-file)
+        [[ $# -ge 2 && -n "$2" ]] || fail "missing value for --body-file"
+        PR_BODY_FILE="$2"
+        shift 2
         ;;
       --message)
         [[ $# -ge 2 ]] || fail "missing value for --message"
@@ -192,6 +204,13 @@ initialize_delivery() {
   if [[ -n "$INTEGRATION_MESSAGE" && "$INTEGRATION_MODE" != localMerge ]]; then
     fail "--message applies only to localMerge delivery"
   fi
+  if [[ "$INTEGRATION_MODE" == localMerge &&
+        ( -n "$PR_REQUESTED_TITLE" || -n "$PR_BODY_FILE" ) ]]; then
+    fail "--title and --body-file apply only to PR delivery"
+  fi
+  if [[ -n "$PR_BODY_FILE" && ( ! -f "$PR_BODY_FILE" || ! -r "$PR_BODY_FILE" || ! -s "$PR_BODY_FILE" ) ]]; then
+    fail "--body-file requires a readable, non-empty file"
+  fi
 
   working_branch="$(current_branch)"
   if is_base_branch "$working_branch"; then
@@ -254,12 +273,16 @@ PY
 
 submit_pull_request() {
   local remote base_ref previous_remote_sha
+  local edit_args=()
   remote="$(remote_for_branch "$working_branch" "$base_branch")"
   git fetch --quiet "$remote" "refs/heads/$base_branch:refs/remotes/$remote/$base_branch"
   base_ref="refs/remotes/$remote/$base_branch"
   git rev-parse --verify "$base_ref^{commit}" >/dev/null
   [[ "$(git rev-list --count "$base_ref..$working_branch")" != 0 ]] || fail "working branch has no commits to submit"
-  PR_TITLE="$(branch_summary "$working_branch" "$base_ref")"
+  PR_TITLE="$PR_REQUESTED_TITLE"
+  if [[ -z "$PR_TITLE" ]]; then
+    PR_TITLE="$(branch_summary "$working_branch" "$base_ref")"
+  fi
   [[ -n "$PR_TITLE" ]] || fail "cannot derive PR title"
   pr_temp="$(mktemp -d)" || fail "cannot prepare PR metadata"
   trap 'rm -rf -- "$pr_temp"' EXIT
@@ -271,16 +294,30 @@ submit_pull_request() {
     : > "$pr_temp/existing-body"
   fi
   previous_remote_sha="$(remote_branch_sha "$remote" "$working_branch")"
-  render_pr_body "$pr_temp" "$base_ref" "$previous_remote_sha" "$working_branch" \
-    "$pr_temp/existing-body" "$pr_temp/updated-body" || fail "cannot update PR Summary safely"
+  if [[ -n "$PR_BODY_FILE" ]]; then
+    python3 "$PR_SUMMARY_HELPER" author "$PR_BODY_FILE" "$pr_temp/updated-body" ||
+      fail "cannot read authored PR description"
+  else
+    render_pr_body "$pr_temp" "$base_ref" "$previous_remote_sha" "$working_branch" \
+      "$pr_temp/existing-body" "$pr_temp/updated-body" || fail "cannot update PR Summary safely"
+  fi
   push_branch "$working_branch" "$base_branch" || fail "PR branch push failed"
   if [[ -z "$pr_url" ]]; then
     pr_url="$(gh pr create --base "$base_branch" --head "$working_branch" \
       --title "$PR_TITLE" --body-file "$pr_temp/updated-body")" ||
       fail "PR branch was pushed but PR creation failed; working branch retained"
-  elif ! cmp -s "$pr_temp/existing-body" "$pr_temp/updated-body"; then
-    gh pr edit "$pr_url" --body-file "$pr_temp/updated-body" >/dev/null ||
-      fail "PR branch was pushed but description update failed; working branch retained"
+  else
+    edit_args=("$pr_url")
+    if [[ -n "$PR_REQUESTED_TITLE" ]]; then
+      edit_args+=(--title "$PR_REQUESTED_TITLE")
+    fi
+    if ! cmp -s "$pr_temp/existing-body" "$pr_temp/updated-body"; then
+      edit_args+=(--body-file "$pr_temp/updated-body")
+    fi
+    if (( ${#edit_args[@]} > 1 )); then
+      gh pr edit "${edit_args[@]}" >/dev/null ||
+        fail "PR branch was pushed but PR metadata update failed; working branch retained"
+    fi
   fi
   rm -rf -- "$pr_temp"
   trap - EXIT

@@ -8,6 +8,31 @@ from workflow_helpers import WorkflowTestCase, WORKFLOW
 
 
 class WorkflowDeliveryTests(WorkflowTestCase):
+    def test_authored_pr_template_survives_commit_push_and_delivery(self):
+        self.existing_branch()
+        title = "fix: preserve authored pull request descriptions"
+        body = "## Summary\n\n- Explain the change\n\n## Verification\n\n- Ran focused tests\n"
+        body_file = self.root / "pull request.md"
+        body_file.write_text(body)
+
+        self.run_cli("deliver", "--stay", "--title", title, "--body-file", str(body_file))
+        state_path = Path(self.env["GH_STATE"])
+        state = json.loads(state_path.read_text())
+        self.assertEqual(state["title"], title)
+        self.assertTrue(state["body"].endswith(body))
+        self.change("follow-up")
+        self.commit("follow-up")
+        self.run_cli("deliver", "--stay")
+        self.assertEqual(json.loads(state_path.read_text()), state)
+
+        revised = body.replace("Ran focused tests", "Ran the full suite")
+        body_file.write_text(revised)
+        self.run_cli("deliver", "--stay", "--title", "fix: preserve PR metadata",
+                     "--body-file", str(body_file))
+        state = json.loads(state_path.read_text())
+        self.assertEqual(state["title"], "fix: preserve PR metadata")
+        self.assertTrue(state["body"].endswith(revised))
+
     def open_test_pr(self, commit_mode="autoCommitAndPush"):
         self.stub_gh()
         self.save_settings(integration={"mode": "pullRequest"},
