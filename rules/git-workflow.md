@@ -56,7 +56,10 @@ only one commit.
 
 Complete and validate one unit at a time. Commit it before editing the next,
 with a concise message and explicit paths. Use `--all` only when every change
-belongs to that unit. Amend only the change the user authorized for that amend.
+belongs to that unit.
+
+Amend the existing commit when refining the same change.
+Create a new commit for a distinct change.
 
 Follow the repository's existing commit message style when available. Otherwise use:
 
