@@ -20,3 +20,5 @@ with:
 
 Summarize the whole PR and report the verification actually performed.
 Preserve unrelated content in an existing PR description.
+
+Open PRs ready for review by default. Change an existing PR's review status only on request.
