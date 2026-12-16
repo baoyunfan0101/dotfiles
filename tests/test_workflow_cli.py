@@ -10,15 +10,17 @@ from workflow_helpers import WorkflowTestCase, WORKFLOW
 class WorkflowCliTests(WorkflowTestCase):
     def test_command_help_and_dispatch(self):
         help_text = self.run_cli("--help").stdout
-        actions = ("prepare", "bootstrap", "sync", "backup", "commit", "undo", "restore",
-                   "revert", "cherry-pick", "rebase", "merge", "push", "branch", "remote", "pr")
+        actions = ("prepare", "commit", "deliver")
         for action in actions:
             with self.subTest(action=action):
                 self.assertIn(f"git-workflow {action}", help_text)
                 self.assertIn("Usage:", self.run_cli(action, "--help").stdout)
-        self.assertIn("unknown command", self.run_cli("unknown", ok=False).stderr)
+        for retired in ("bootstrap", "sync", "backup", "undo", "restore", "revert",
+                        "cherry-pick", "rebase", "merge", "push", "branch", "remote", "pr"):
+            self.assertNotRegex(help_text, rf"git-workflow {retired}\b")
+            self.assertIn("unknown command", self.run_cli(retired, ok=False).stderr)
         self.run_cli("commit", "--invalid", ok=False)
-        self.run_cli("pr", "submit", "--title", "No override", ok=False)
+        self.run_cli("deliver", "--title", "No override", ok=False)
 
     def test_disabled_or_unconfigured_project_skips_workflow(self):
         path = self.repo / ".ai/project.json"
@@ -26,25 +28,11 @@ class WorkflowCliTests(WorkflowTestCase):
 
         for action, arguments in (
             ("prepare", ("--base", "main", "--branch-name", "feat/test")),
-            ("bootstrap", ("--message", "Initial", "--all")),
-            ("sync", ()),
-            ("backup", ("create",)),
-            ("backup", ("delete", "b-" + "0" * 40)),
             ("commit", ("--message", "Change", "--all")),
-            ("undo", ()),
-            ("push", ()),
-            ("branch", ("create", "feat/disabled")),
-            ("merge", ()),
-            ("pr", ("submit",)),
-            ("pr", ("merge",)),
+            ("deliver", ()),
         ):
             result = self.run_cli(action, *arguments)
-            self.assertEqual(
-                result.stdout,
-                f"[git] {action + ' ' + arguments[0] if action in ('pr', 'branch', 'backup') else action} skip reason=workflow-disabled\n",
-            )
-        self.assertIn("backup not found", self.run_cli("backup", "apply",
-                                                       "b-" + "0" * 40, ok=False).stderr)
+            self.assertEqual(result.stdout, f"[git] {action} skip reason=workflow-disabled\n")
 
     def check_install(self, mode):
         install_env = isolated_environment(self.root / "installed environment")
@@ -83,13 +71,9 @@ class WorkflowCliTests(WorkflowTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((project_library / "__pycache__").exists())
         self.assertIn("[git] prepare ok", self.run_cli("prepare", "--base", "main", "--branch-name", "feat/test", executable=installed).stdout)
-        self.run_cli("remote", "disconnect", executable=installed)
-        self.run_cli("remote", "connect", str(self.remote), executable=installed)
-        self.run_cli("remote", "reconnect", str(self.remote), executable=installed)
         self.change()
         self.run_cli("commit", "--message", "Installed", "--all", executable=installed)
-        self.run_cli("push", executable=installed)
-        self.run_cli("merge", executable=installed)
+        self.run_cli("deliver", executable=installed)
 
     def test_symlink_install(self):
         self.check_install("--symlink")

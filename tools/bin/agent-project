@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from agent_project.schema import (
-    ALLOWED_VALUES, DEFAULT_SETTINGS, SCHEMA, SCHEMA_TYPE_NAMES, SCHEMA_VERSION,
+    ALLOWED_VALUES, DEFAULT_SETTINGS, LEGACY_PATHS, SCHEMA, SCHEMA_TYPE_NAMES, SCHEMA_VERSION,
     configurable_paths, configurable_type, get_value, leaf_paths, parse_value,
     project_schema, reset_to_default, schema_type, set_setting, validate_structure,
     validate_values,
@@ -57,8 +57,10 @@ def main():
         return
 
     if len(sys.argv) == 3 and sys.argv[1] == "get":
-        configurable_type(sys.argv[2])
-        print_value(get_value(load_settings(), sys.argv[2]))
+        # Existing workflow commands still read legacy paths during the transition.
+        path = LEGACY_PATHS.get(sys.argv[2], sys.argv[2])
+        configurable_type(path)
+        print_value(get_value(load_settings(), path))
         return
 
     if sys.argv[1:2] == ["schema"] and len(sys.argv) in {2, 3}:

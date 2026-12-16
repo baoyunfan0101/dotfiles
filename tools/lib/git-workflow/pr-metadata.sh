@@ -35,7 +35,7 @@ _sync_pr_after_push() {
   local remote_url
 
   if ! command -v gh >/dev/null 2>&1; then
-    pr_sync_failure "gh is unavailable; install it and run git-workflow push to retry"
+    pr_sync_failure "gh is unavailable; install it before refreshing the PR"
     return
   fi
   if ! git remote get-url "$remote" > "$temp/remote-url" 2> "$temp/error"; then
@@ -45,7 +45,7 @@ _sync_pr_after_push() {
   IFS= read -r remote_url < "$temp/remote-url"
   if ! gh pr list --state open --head "$branch" --limit 1000 \
       --json url,baseRefName,body,headRepository > "$temp/prs.json" 2> "$temp/error"; then
-    pr_sync_failure "cannot inspect open PRs; check gh authentication and retry git-workflow push"
+    pr_sync_failure "cannot inspect open PRs; check gh authentication and update the PR directly"
     return
   fi
   if python3 "$PR_SUMMARY_HELPER" select "$temp/prs.json" \
@@ -55,18 +55,18 @@ _sync_pr_after_push() {
     if [[ $? -eq 3 ]]; then
       PR_SYNC_STATUS=none
     else
-      pr_sync_failure "$(cat "$temp/error"); resolve the PR association before retrying git-workflow push"
+      pr_sync_failure "$(cat "$temp/error"); resolve the PR association before updating it"
     fi
     return
   fi
   base_ref="refs/remotes/$remote/$base_branch"
   if ! git fetch --quiet "$remote" "refs/heads/$base_branch:$base_ref" 2> "$temp/error"; then
-    pr_sync_failure "cannot fetch PR base $base_branch; retry git-workflow push"
+    pr_sync_failure "cannot fetch PR base $base_branch; update the PR directly"
     return
   fi
   if ! render_pr_body "$temp" "$base_ref" "$previous_head" HEAD \
       "$temp/existing-body" "$temp/updated-body" 2> "$temp/error"; then
-    pr_sync_failure "$(cat "$temp/error"); repair the PR description and retry git-workflow push"
+    pr_sync_failure "$(cat "$temp/error"); repair the PR description and update the PR directly"
     return
   fi
   if cmp -s "$temp/existing-body" "$temp/updated-body"; then
@@ -74,7 +74,7 @@ _sync_pr_after_push() {
     return
   fi
   if ! gh pr edit "$pr_url" --body-file "$temp/updated-body" > /dev/null 2> "$temp/error"; then
-    pr_sync_failure "could not update $pr_url; check gh access and retry git-workflow push"
+    pr_sync_failure "could not update $pr_url; check gh access and update the PR directly"
     return
   fi
   PR_SYNC_STATUS=updated
@@ -90,9 +90,9 @@ sync_pr_after_push() {
   PR_SYNC_STATUS=none
   PR_SYNC_REASON=""
   [[ -n "$previous_head" ]] || return 0
-  if ! integration_mode="$(setting git.integration.mode 2>/dev/null)"; then
+  if ! integration_mode="$(setting workflow.delivery.mode 2>/dev/null)"; then
     pr_sync_failure "cannot read integration mode"
-  elif [[ "$integration_mode" != pullRequest ]]; then
+  elif [[ "$integration_mode" == localMerge ]]; then
     return 0
   else
     temp="$(mktemp -d 2>/dev/null || true)"

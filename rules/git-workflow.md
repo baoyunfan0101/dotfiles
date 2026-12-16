@@ -1,43 +1,92 @@
-# Workflow instructions
+# Git workflow
 
-## Project Configuration
+Manage project preferences with `agent-project` when the user asks to inspect or
+change them. Use `agent-project schema` for supported settings and
+`agent-project effective` for configured values. Read the effective preferences
+when choosing a workflow path. Use `git-workflow --help` for command syntax.
 
-- Use `agent-project` only when the user explicitly asks to inspect or change dotfiles project configuration, including when the workflow is disabled.
-- Discover syntax with `agent-project --help` and settings with `agent-project schema [path]`. Combine related changes in one command.
-- Do not read or edit `.ai/project.json` directly unless the user explicitly requests the raw file or you are debugging `agent-project` itself.
+## Prepare
 
-## Workflow
+Inspect the worktree, current branch, recent commits, and, when relevant, the
+branch's delivery status. Decide whether the task advances the existing branch's
+goal. Continue related work on a suitable branch, including small follow-ups.
+For unrelated work, identify a suitable base or existing branch. If the current
+work is ready to deliver but hasn't been delivered, tell the user about it and
+offer delivery. Keep its local changes and commits intact while deciding.
+Judge delivery against the configured endpoint: an up-to-date PR is enough
+in `pullRequest` mode. The merge modes require the work to reach the base.
 
-Read-only Git commands may run directly. Use supported `git-workflow` commands for every Git mutation to the working tree, index, history, branches, or remote state. For unsupported mutations, stop and report the workflow capability gap; never bypass it with raw Git.
+Name a new branch for the broader outcome it will contain. Do not make one
+branch for each small edit. Start independent work from a configured base.
+Only use the current working branch as the source when the task depends on it and
+`workflow.branch.mode` permits it. In `directCommit` mode, use a configured
+base directly when appropriate for the task.
 
-Discover command syntax with `git-workflow --help` and command-specific `--help`.
+Follow the repository's existing branch naming style when available. Otherwise use:
 
-### Development
+```text
+<type>/<area>-<short-kebab-description>
+```
 
-- For an empty repository, run `git-workflow bootstrap` before development.
-- For each independent task, run `git-workflow prepare --branch-name <name>` before editing.
-- To explicitly continue work assigned to the checked-out working branch, run `git-workflow prepare --continue`. Neither the checked-out branch nor PR state establishes continuation intent. Explicit continuation may span multiple Task Specs and logical-subtask commits.
-- `prepare` discards uncommitted changes after backing them up, so run it before the first edit. If uncommitted changes on the working branch belong to the current task, commit them before `prepare --continue`; if their owner is unclear, stop and ask.
-- Follow `prepare -> edit -> commit*`. After each logical subtask, invoke `git-workflow commit --message "<message>" -- <paths>...` with a concise message. Use `--all` only when every change belongs to that subtask.
-- When rebuilding a commit, use `--reuse-dates-from <commit>` if you can identify its original. Use `git-workflow rebase` to preserve dates on replayed commits.
-- Shell enforces configured Commit and Push policies. Add `--override-manual` only for an explicitly requested commit or push.
-- For local base updates, use `git-workflow branch switch <base>`, then `git-workflow sync`.
-- If `prepare` reports `workflow-disabled`, stop using workflow commands for that work.
+Type prefixes: `feat, fix, chore, docs, refactor, test, ci, build, perf, style, revert, hotfix`.
 
-Use repository naming conventions; otherwise use `<type>/<area>-<description>` for branches and `<type>(<area>): <summary>` for commits.
+Use a concrete touched directory or module as `area`.
 
-### Backups
+The prepare step validates the choice, backs up according to project settings,
+then syncs and creates a branch if requested. If related work is already in
+progress in a suitable worktree, keep editing it. Do not rerun preparation on
+that worktree just to confirm continuation: preparation can remove the selected
+changes after backing them up. If the command reports `workflow-disabled`,
+stop using these commands for this repository.
 
-Use `git-workflow backup create` to preserve selected changes before discarding them, and `backup list` to inspect backups. Use `backup apply <id>` only for explicitly requested recovery and `backup delete <id>` only for explicitly requested deletion. `prepare` backs up and discards selected changes; it never automatically applies a backup.
+Do not automatically resolve synchronization conflicts.
 
-### Delivery
+## Commit
 
-Each delivery action requires explicit user authorization:
+Before editing, break the task into atomic commits and order them by dependency.
+Each commit should accomplish one coherent change, include the tests or docs
+it needs, and leave the repository in a valid state. A small task may need
+only one commit.
 
-- `git-workflow pr submit`: only when explicitly asked to create, submit, or update a PR. It returns to the base; use `--stay` when asked to remain on the working branch.
-- `git-workflow pr merge`: only with separate explicit authorization to merge the PR (including "approve").
-- `git-workflow merge`: only with separate explicit authorization for local integration.
+Complete and validate one unit at a time. Commit it before editing the next,
+with a concise message and explicit paths. Use `--all` only when every change
+belongs to that unit. Amend only the change the user authorized for that amend.
 
-Task Spec or commit completion does not authorize PR submission or integration. Never infer merge authorization from PR submission, CI success, or task completion.
+Follow the repository's existing commit message style when available. Otherwise use:
 
-Report failures and partial successes accurately. Surface each `[git]` result verbatim exactly once.
+```text
+<type>(<area>): <concise-summary>
+```
+
+Use the same type prefixes and area rules as branch naming.
+
+The project decides whether to commit locally or also push. In manual mode,
+complete and validate the work, then leave it uncommitted unless the user
+explicitly asks for a commit.
+
+## Deliver
+
+Run delivery only when requested. Project configuration determines whether
+delivery integrates locally, ends when a PR is submitted, or also attempts
+to merge the PR. A request to open or update a PR alone does not authorize
+merging it. If that request differs from the configured delivery endpoint, use
+the appropriate Git or hosting operation for that explicit exception.
+Before delivering a branch based on another work branch, verify which commits
+the delivery would include and flag any unfinished dependency.
+
+Follow the [pull request rules](pull-request.md) in both PR modes. Supply the
+title and description with `deliver --title <title> --body-file <path>`.
+
+## Other Git operations
+
+Use Git directly for other operations, including inspecting history, switching
+branches, initializing an empty repository, and editing local commit history.
+Respect the configured base branch policy. Preserve a recovery path before
+discarding changes or rewriting history. Do not overwrite published history
+without authorization and an exact expected remote commit. Report partial
+successes accurately.
+
+## Reporting
+
+- Emit each workflow event log immediately when the event happens.
+- Repeat all workflow event logs only at the start of the final summary as a Markdown blockquote.

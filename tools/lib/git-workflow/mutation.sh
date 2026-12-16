@@ -1,12 +1,6 @@
 source "$WORKFLOW_ROOT/lib/git-workflow/pr-metadata.sh"
 source "$WORKFLOW_ROOT/lib/git-workflow/rewrite.sh"
 
-require_clean_worktree() {
-  if has_local_changes; then
-    fail "working tree must be clean before $CURRENT_ACTION"
-  fi
-}
-
 commit_with_dates() {
   local source="$1"
   shift
@@ -31,7 +25,7 @@ restore_failed_amend_index() {
 require_working_branch() {
   local branch="$1"
 
-  BASE_BRANCHES_JSON="$(setting git.branch.baseBranches)"
+  BASE_BRANCHES_JSON="$(setting workflow.branch.bases)"
   if is_base_branch "$branch"; then
     fail "cannot $CURRENT_ACTION on a configured base branch: $branch"
   fi
@@ -48,10 +42,10 @@ import sys
 bases = json.loads(sys.argv[1])
 requested = sys.argv[2]
 if not bases:
-    print("no configured base branches in git.branch.baseBranches")
+    print("no configured base branches in workflow.branch.bases")
     sys.exit(1)
 if requested and requested not in bases:
-    print("base is not configured in git.branch.baseBranches: " + requested)
+    print("base is not configured in workflow.branch.bases: " + requested)
     sys.exit(1)
 if not requested and len(bases) != 1:
     print("ambiguous base; specify --base BRANCH")
@@ -69,7 +63,7 @@ push_working_branch() {
   local remote
   local previous_remote_sha
 
-  BASE_BRANCHES_JSON="$(setting git.branch.baseBranches)" || return 1
+  BASE_BRANCHES_JSON="$(setting workflow.branch.bases)" || return 1
   if is_base_branch "$branch"; then
     PR_SYNC_STATUS=none
     push_branch "$branch"
@@ -79,25 +73,4 @@ push_working_branch() {
   previous_remote_sha="$(remote_branch_sha "$remote" "$branch")" || return 1
   push_branch "$branch" || return 1
   sync_pr_after_push "$branch" "$remote" "$previous_remote_sha"
-}
-
-restore_failed_sequence() {
-  local operation="$1"
-  local branch="$2"
-  local original_head="$3"
-
-  git "$operation" --abort || fail "$operation failed and abort failed"
-  [[ "$(current_branch)" == "$branch" ]] || fail "$operation recovery failed: branch changed"
-  if [[ "$(git rev-parse HEAD)" != "$original_head" ]]; then
-    git reset --hard --quiet "$original_head" || fail "$operation recovery failed: HEAD changed"
-  fi
-  if [[ -n "$(git ls-files --unmerged)" ]] ||
-      git rev-parse --quiet --verify REVERT_HEAD >/dev/null 2>&1 ||
-      git rev-parse --quiet --verify CHERRY_PICK_HEAD >/dev/null 2>&1 ||
-      git rev-parse --quiet --verify MERGE_HEAD >/dev/null 2>&1 ||
-      [[ -d "$(git rev-parse --git-path rebase-merge)" ||
-         -d "$(git rev-parse --git-path rebase-apply)" ]]; then
-    fail "$operation recovery failed: Git operation state remains"
-  fi
-  fail "$operation failed; original branch and HEAD were restored"
 }

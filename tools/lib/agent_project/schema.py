@@ -11,32 +11,50 @@ SETTING_SPECS = {
                       "description": "Project settings schema version.", "configurable": False},
     "workflow.enabled": {"type": bool, "default": False,
                          "description": "Whether this repository uses git-workflow."},
-    "git.sync.mode": {"type": str, "default": "update",
-                      "values": {"none", "fetch", "update"},
-                      "description": "Synchronization performed before workflow operations."},
-    "git.sync.updateMethod": {"type": str, "default": "ffOnly",
-                              "values": {"ffOnly", "rebase", "merge"},
-                              "description": "How an upstream update is applied."},
-    "git.backup.mode": {"type": str, "default": "all",
-                        "values": {"none", "tracked", "untracked", "all"},
-                        "description": "Local changes backed up and discarded before repository preparation."},
-    "git.backup.method": {"type": str, "default": "stash",
-                          "values": {"stash", "commit"},
-                          "description": "How selected local changes are protected."},
-    "git.commit.mode": {"type": str, "default": "autoCommitAndPush",
-                        "values": {"manual", "autoCommit", "autoCommitAndPush"},
-                        "description": "Policy for ordinary workflow commits and post-commit pushes."},
-    "git.branch.baseBranches": {"type": list, "default": ["main"],
-                                "description": "Allowed bases for new work and delivery.",
-                                "constraints": ["unique non-empty strings"]},
-    "git.branch.deleteAfterIntegration": {"type": bool, "default": False,
-                                          "description": "Whether local and remote working branches are deleted after successful integration."},
-    "git.integration.mode": {"type": str, "default": "localMerge",
-                             "values": {"localMerge", "pullRequest"},
-                             "description": "Selects local integration or pull-request delivery."},
-    "git.integration.mergeMethod": {"type": str, "default": "mergeCommit",
-                                    "values": {"squash", "mergeCommit"},
-                                    "description": "How local integration and explicitly authorized PR merges integrate the working branch."},
+    "workflow.backup.mode": {"type": str, "default": "all",
+                             "values": {"none", "tracked", "untracked", "all"},
+                             "description": "Which local changes to back up before preparation."},
+    "workflow.backup.method": {"type": str, "default": "stash",
+                               "values": {"stash", "commit"},
+                               "description": "How selected local changes are protected."},
+    "workflow.sync.mode": {"type": str, "default": "update",
+                           "values": {"none", "fetch", "update"},
+                           "description": "Synchronization performed before workflow operations."},
+    "workflow.sync.updateMethod": {"type": str, "default": "ffOnly",
+                                   "values": {"ffOnly", "rebase", "merge"},
+                                   "description": "How an upstream update is applied."},
+    "workflow.branch.mode": {"type": str, "default": "fromBase",
+                             "values": {"fromBase", "fromAnyBranch", "directCommit"},
+                             "description": "Allowed sources for new branches and targets for ordinary commits."},
+    "workflow.branch.bases": {"type": list, "default": ["main"],
+                              "description": "Base branches shared by preparation, commits, and delivery.",
+                              "constraints": ["unique non-empty strings"]},
+    "workflow.commit.mode": {"type": str, "default": "autoCommitAndPush",
+                             "values": {"manual", "autoCommit", "autoCommitAndPush"},
+                             "description": "Policy for ordinary workflow commits and post-commit pushes."},
+    "workflow.delivery.mode": {"type": str, "default": "localMerge",
+                               "values": {"localMerge", "pullRequest", "pullRequestAndMerge"},
+                               "description": "Deliver by local merge, PR submission, or PR submission and merge."},
+    "workflow.delivery.mergeMethod": {"type": str, "default": "mergeCommit",
+                                      "values": {"squash", "mergeCommit"},
+                                      "description": "How to integrate the working branch when merging."},
+    "workflow.delivery.deleteBranchAfterMerge": {
+        "type": bool, "default": False,
+        "description": "Whether to delete local and remote working branches after a successful merge.",
+    },
+}
+
+LEGACY_PATHS = {
+    "workflow.enabled": "workflow.enabled",
+    "git.backup.mode": "workflow.backup.mode",
+    "git.backup.method": "workflow.backup.method",
+    "git.sync.mode": "workflow.sync.mode",
+    "git.sync.updateMethod": "workflow.sync.updateMethod",
+    "git.branch.baseBranches": "workflow.branch.bases",
+    "git.commit.mode": "workflow.commit.mode",
+    "git.integration.mode": "workflow.delivery.mode",
+    "git.integration.mergeMethod": "workflow.delivery.mergeMethod",
+    "git.branch.deleteAfterIntegration": "workflow.delivery.deleteBranchAfterMerge",
 }
 
 
@@ -176,13 +194,13 @@ def validate_values(settings):
             allowed = ", ".join(sorted(allowed_values))
             fail(f"{path} must be one of: {allowed}")
 
-    base_branches = settings["git"]["branch"]["baseBranches"]
+    base_branches = get_value(settings, "workflow.branch.bases")
 
     if not all(isinstance(branch, str) and branch for branch in base_branches):
-        fail("git.branch.baseBranches must contain non-empty strings")
+        fail("workflow.branch.bases must contain non-empty strings")
 
     if len(base_branches) != len(set(base_branches)):
-        fail("git.branch.baseBranches must not contain duplicates")
+        fail("workflow.branch.bases must not contain duplicates")
 
 
 def parse_value(path, raw_value):
@@ -230,3 +248,32 @@ def reset_to_default(settings, path):
     changed = get_value(settings, path) != default
     set_setting(settings, path, default)
     return changed
+
+
+def migrate_settings(settings):
+    """Convert a complete legacy schema 1 document without changing its values."""
+    if not isinstance(settings, dict):
+        return settings
+    if "git" not in settings:
+        workflow = settings.get("workflow")
+        delivery = workflow.get("delivery") if isinstance(workflow, dict) else None
+        if isinstance(delivery, dict) and "deleteAfterIntegration" in delivery:
+            if "deleteBranchAfterMerge" in delivery:
+                fail("use only workflow.delivery.deleteBranchAfterMerge")
+            settings = deepcopy(settings)
+            settings["workflow"]["delivery"]["deleteBranchAfterMerge"] = (
+                settings["workflow"]["delivery"].pop("deleteAfterIntegration"))
+        return settings
+
+    legacy_schema = {"schemaVersion": int}
+    for old_path, new_path in LEGACY_PATHS.items():
+        set_setting(legacy_schema, old_path, schema_type(new_path))
+    validate_structure(settings, legacy_schema)
+
+    migrated = deepcopy(DEFAULT_SETTINGS)
+    migrated["schemaVersion"] = settings["schemaVersion"]
+    # Legacy projects always prepared independent work from a configured base.
+    set_setting(migrated, "workflow.branch.mode", "fromBase")
+    for old_path, new_path in LEGACY_PATHS.items():
+        set_setting(migrated, new_path, get_value(settings, old_path))
+    return migrated

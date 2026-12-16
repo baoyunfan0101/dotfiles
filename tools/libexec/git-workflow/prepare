@@ -10,12 +10,18 @@ source "$WORKFLOW_ROOT/lib/git-workflow/mutation.sh"
 
 PREPARE_BASE=""
 PREPARE_CONTINUE=false
+PREPARE_FROM_CURRENT=false
 PREPARE_BASE_SET=false
 PREPARE_BRANCH_NAME_SET=false
 
 parse_prepare_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --from-current)
+        [[ "$PREPARE_FROM_CURRENT" == false ]] || fail "duplicate --from-current"
+        PREPARE_FROM_CURRENT=true
+        shift
+        ;;
       --continue)
         [[ "$PREPARE_CONTINUE" == false ]] || fail "duplicate --continue"
         PREPARE_CONTINUE=true
@@ -58,9 +64,12 @@ parse_prepare_args() {
     esac
   done
 
+  if [[ "$PREPARE_FROM_CURRENT" == true && "$PREPARE_BASE_SET" == true ]]; then
+    fail "--from-current cannot be combined with --base"
+  fi
   if [[ "$PREPARE_CONTINUE" == true ]] &&
       { [[ "$PREPARE_BASE_SET" == true ]] || [[ "$PREPARE_BRANCH_NAME_SET" == true ]]; }; then
-    fail "--continue cannot be combined with --base or --branch-name"
+    fail "--continue cannot be combined with --base, --branch-name, or --from-current"
   fi
   if [[ "$PREPARE_CONTINUE" != true ]]; then
     [[ "$PREPARE_BRANCH_NAME_SET" == true ]] || fail "new work requires --branch-name"
@@ -70,7 +79,7 @@ parse_prepare_args() {
 
 prepare_failure() {
   if [[ "$BACKUP_CREATED" == true ]]; then
-    fail "$1; backup retained id=$(backup_id "$BACKUP_SHA")"
+    fail "$1; backup retained id=$(backup_id "$BACKUP_SHA") ref=$BACKUP_REF"
   fi
   fail "$1"
 }
@@ -104,13 +113,9 @@ prepare_from_base() {
   local base_remote
   local created_branch=""
 
-  is_base_branch "$PREPARE_BASE" || fail "base is not configured in git.branch.baseBranches: $PREPARE_BASE"
   validate_new_branch "$BRANCH_NAME"
   if is_base_branch "$BRANCH_NAME"; then
     fail "working branch is a configured base branch: $BRANCH_NAME"
-  fi
-  if ! git rev-parse --verify HEAD^{commit} >/dev/null 2>&1; then
-    fail "repository has no initial commit; run git-workflow bootstrap --base $PREPARE_BASE --message MESSAGE -- PATH... first"
   fi
   git show-ref --verify --quiet "refs/heads/$PREPARE_BASE" || fail "local base branch not found: $PREPARE_BASE"
   base_head="$(git rev-parse "$PREPARE_BASE^{commit}")"
@@ -152,11 +157,15 @@ print_prepare_result() {
     backup_result="$BACKUP_METHOD"
   fi
 
-  printf '[git] prepare ok backup=%s sync=%s branch=%s created=%s\n' \
+  printf '[git] prepare ok backup=%s sync=%s branch=%s created=%s' \
     "$backup_result" \
     "$SYNC_RESULT" \
     "$WORKING_BRANCH" \
     "$BRANCH_CREATED"
+  if [[ "$BACKUP_CREATED" == true ]]; then
+    printf ' backup_ref=%s backup_id=%s' "$BACKUP_REF" "$(backup_id "$BACKUP_SHA")"
+  fi
+  printf '\n'
 }
 
 prepare() {
@@ -173,21 +182,37 @@ prepare() {
   ORIGINAL_BRANCH="$(current_branch)"
   load_prepare_settings
 
-  if [[ "$PREPARE_CONTINUE" == true ]] && is_base_branch "$ORIGINAL_BRANCH"; then
-    fail "--continue requires a working branch"
-  fi
+  git rev-parse --verify HEAD^{commit} >/dev/null 2>&1 ||
+    fail "repository has no initial commit; initialize it with Git first"
 
-  if [[ "$PREPARE_CONTINUE" != true ]]; then
+  if [[ "$PREPARE_CONTINUE" == true ]]; then
+    if is_base_branch "$ORIGINAL_BRANCH"; then
+      [[ "$BRANCH_MODE" == directCommit ]] ||
+        fail "--continue requires a working branch unless workflow.branch.mode is directCommit"
+      SYNC_UPDATE_METHOD=ffOnly
+    fi
+    create_backup
+    sync_current_branch "$ORIGINAL_BRANCH" ||
+      prepare_failure "sync failed; original branch was retained"
+  elif [[ "$PREPARE_FROM_CURRENT" == true ]]; then
+    [[ "$BRANCH_MODE" == fromAnyBranch ]] ||
+      fail "--from-current requires workflow.branch.mode=fromAnyBranch"
+    if is_base_branch "$ORIGINAL_BRANCH"; then
+      fail "use --base to start from a configured base"
+    fi
+    validate_new_branch "$BRANCH_NAME"
+    if is_base_branch "$BRANCH_NAME"; then
+      fail "working branch is a configured base branch: $BRANCH_NAME"
+    fi
+    create_backup
+    sync_current_branch "$ORIGINAL_BRANCH" ||
+      prepare_failure "sync failed; original branch was retained"
+    branch_checkout_new "$BRANCH_NAME" ||
+      prepare_failure "branch creation failed"
+    BRANCH_CREATED=true
+  else
     PREPARE_BASE="$(resolve_configured_base "$PREPARE_BASE")"
     prepare_from_base "$ORIGINAL_BRANCH"
-    WORKING_BRANCH="$(current_branch)"
-    print_prepare_result
-    return 0
-  fi
-
-  create_backup
-  if ! sync_current_branch "$ORIGINAL_BRANCH"; then
-    prepare_failure "sync failed; original branch was retained"
   fi
 
   WORKING_BRANCH="$(current_branch)"

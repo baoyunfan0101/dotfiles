@@ -2,17 +2,25 @@
 
 ## Authoring
 
-- Match the user's latest language in responses unless requested otherwise.
-- Use ASCII in project files unless requested otherwise.
-- Preserve existing comments while their code or section remains unless requested otherwise.
+- Match the language of the user's latest message unless explicitly requested otherwise.
+- Use ASCII characters only in all project-related content unless the user explicitly requests otherwise.
+- Do not modify existing comments as long as the commented code or commented section remains present unless the user explicitly requests it.
 - Do not create backups directly; use configured workflows.
-- Wrap Markdown containing fenced code blocks in an outer `~~~md` fence.
+- When showing Markdown that contains fenced code blocks, wrap the outer block with `~~~md`.
+
+## Git safety
+
+Before modifying project files, check whether the current directory is inside a Git repository.
+
+If no Git repository is detected, warn the user and recommend creating one before proceeding. This warning is mandatory regardless of permissions or approval settings.
 
 ## Rules
 
 Resolve rule paths relative to `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/rules/`.
 
 - For questions from the user, read `reply/README.md` and load the matching rules.
+- To create or update a pull request, read `pull-request.md`.
+- For rollback or recovery, read `rollback.md`.
 - For requested file creation or edits, use the matching index under `files/`
   by file purpose and language when available.
 

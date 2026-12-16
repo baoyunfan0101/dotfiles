@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 START = "<!-- git-workflow:summary:start -->"
 END = "<!-- git-workflow:summary:end -->"
+AUTHORED = "<!-- git-workflow:authored -->"
 
 
 def fail(message, code=1):
@@ -77,8 +78,20 @@ def summary(path):
     return f"## Summary\n\n{subjects}" if subjects else "## Summary\n\nNo commits relative to base."
 
 
+def author(body_path, output_path):
+    body = Path(body_path).read_text(encoding="utf-8")
+    if not body.strip():
+        fail("PR description is empty")
+    if not body.startswith(AUTHORED + "\n"):
+        body = f"{AUTHORED}\n{body}"
+    Path(output_path).write_text(body, encoding="utf-8")
+
+
 def render(existing_path, old_path, new_path, output_path):
     existing = Path(existing_path).read_text()
+    if existing.startswith(AUTHORED + "\n"):
+        Path(output_path).write_text(existing)
+        return
     old = summary(old_path)
     new = summary(new_path)
     managed = f"{START}\n{new}\n{END}"
@@ -111,6 +124,8 @@ if __name__ == "__main__":
             extract(*args)
         elif action == "render" and len(args) == 4:
             render(*args)
+        elif action == "author" and len(args) == 2:
+            author(*args)
         else:
             fail("invalid pr-summary arguments")
     except (OSError, ValueError, KeyError) as error:

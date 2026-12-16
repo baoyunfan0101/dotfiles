@@ -2,6 +2,8 @@ INTEGRATION_MERGE_METHOD=""
 DELETE_AFTER_INTEGRATION=false
 INTEGRATION_MESSAGE=""
 PR_TITLE=""
+PR_REQUESTED_TITLE=""
+PR_BODY_FILE=""
 INTEGRATION_BRANCH_DELETED=false
 DELIVERY_BASE=""
 PR_STAY=false
@@ -23,23 +25,30 @@ parse_delivery_args() {
         shift
         ;;
       --stay)
-        [[ "$CURRENT_ACTION" == "pr submit" ]] || fail "unknown option: $1"
         PR_STAY=true
         shift
         ;;
+      --title)
+        [[ $# -ge 2 && -n "$2" ]] || fail "missing value for --title"
+        PR_REQUESTED_TITLE="$2"
+        shift 2
+        ;;
+      --body-file)
+        [[ $# -ge 2 && -n "$2" ]] || fail "missing value for --body-file"
+        PR_BODY_FILE="$2"
+        shift 2
+        ;;
       --message)
-        [[ "$CURRENT_ACTION" == merge ]] || fail "unknown option: $1"
         [[ $# -ge 2 ]] || fail "missing value for --message"
         INTEGRATION_MESSAGE="$2"
         shift 2
         ;;
       --message=*)
-        [[ "$CURRENT_ACTION" == merge ]] || fail "unknown option: $1"
         INTEGRATION_MESSAGE="${1#*=}"
         shift
         ;;
       -h|--help)
-        if [[ "$CURRENT_ACTION" == merge ]]; then usage; else pr_usage; fi
+        usage
         exit 0
         ;;
       *)
@@ -161,7 +170,7 @@ integrate_local_branch() {
     delete_delivered_branch "$working_branch" "$base_branch"
   fi
 
-  printf '[git] merge ok mode=localMerge target=%s method=%s sha=%s deleted=%s\n' \
+  printf '[git] deliver ok mode=localMerge target=%s method=%s sha=%s deleted=%s\n' \
     "$base_branch" \
     "$INTEGRATION_MERGE_METHOD" \
     "${delivery_sha:0:7}" \
@@ -179,7 +188,6 @@ restore_failed_integration() {
 }
 
 initialize_delivery() {
-  local expected_mode="$1"
   preflight_core
   require_repository
 
@@ -190,11 +198,18 @@ initialize_delivery() {
 
   load_delivery_settings
 
-  if [[ "$INTEGRATION_MODE" != "$expected_mode" ]]; then
-    if [[ "$INTEGRATION_MODE" == pullRequest ]]; then
-      fail "pullRequest mode requires git-workflow pr merge"
-    fi
-    fail "localMerge mode requires git-workflow merge"
+  if [[ "$PR_STAY" == true && "$INTEGRATION_MODE" != pullRequest ]]; then
+    fail "--stay applies only to pullRequest delivery"
+  fi
+  if [[ -n "$INTEGRATION_MESSAGE" && "$INTEGRATION_MODE" != localMerge ]]; then
+    fail "--message applies only to localMerge delivery"
+  fi
+  if [[ "$INTEGRATION_MODE" == localMerge &&
+        ( -n "$PR_REQUESTED_TITLE" || -n "$PR_BODY_FILE" ) ]]; then
+    fail "--title and --body-file apply only to PR delivery"
+  fi
+  if [[ -n "$PR_BODY_FILE" && ( ! -f "$PR_BODY_FILE" || ! -r "$PR_BODY_FILE" || ! -s "$PR_BODY_FILE" ) ]]; then
+    fail "--body-file requires a readable, non-empty file"
   fi
 
   working_branch="$(current_branch)"
@@ -202,7 +217,7 @@ initialize_delivery() {
     fail "cannot deliver from a configured base branch: $working_branch"
   fi
   if [[ -n "$DELIVERY_BASE" ]] && ! is_base_branch "$DELIVERY_BASE"; then
-    fail "base is not configured in git.branch.baseBranches: $DELIVERY_BASE"
+    fail "base is not configured in workflow.branch.bases: $DELIVERY_BASE"
   fi
 
   if has_local_changes; then
@@ -215,17 +230,17 @@ initialize_delivery() {
 resolve_delivery_base() {
   local open_prs='[]'
   local resolved
-  if [[ "$INTEGRATION_MODE" == pullRequest ]]; then
-    open_prs="$(gh pr list --state open --head "$working_branch" --limit 1000 --json url,baseRefName)"
+  if [[ "$INTEGRATION_MODE" != localMerge ]]; then
+    open_prs="$(gh pr list --state open --head "$working_branch" --limit 1000 \
+      --json url,baseRefName,isCrossRepository)" || fail "cannot check existing pull requests"
   fi
-  if ! resolved="$(python3 - "$BASE_BRANCHES_JSON" "$DELIVERY_BASE" "$open_prs" "$CURRENT_ACTION" <<'PY'
+  if ! resolved="$(python3 - "$BASE_BRANCHES_JSON" "$DELIVERY_BASE" "$open_prs" <<'PY'
 import json
 import sys
 
 bases = json.loads(sys.argv[1])
 explicit = sys.argv[2]
-prs = json.loads(sys.argv[3])
-action = sys.argv[4]
+prs = [pr for pr in json.loads(sys.argv[3]) if not pr.get("isCrossRepository")]
 
 def fail(message):
     print(message)
@@ -238,11 +253,9 @@ if len(prs) > 1:
 if prs:
     base = prs[0]["baseRefName"]
     if base not in bases:
-        fail("PR base is not configured in git.branch.baseBranches: " + base)
+        fail("PR base is not configured in workflow.branch.bases: " + base)
     url = prs[0]["url"]
 else:
-    if action == "pr merge":
-        fail("no open PR for current branch and base")
     if explicit:
         base = explicit
     elif len(bases) == 1:
@@ -256,4 +269,97 @@ PY
     fail "$resolved"
   fi
   IFS=$'\t' read -r base_branch pr_url <<< "$resolved"
+}
+
+submit_pull_request() {
+  local remote base_ref previous_remote_sha
+  local edit_args=()
+  remote="$(remote_for_branch "$working_branch" "$base_branch")"
+  git fetch --quiet "$remote" "refs/heads/$base_branch:refs/remotes/$remote/$base_branch"
+  base_ref="refs/remotes/$remote/$base_branch"
+  git rev-parse --verify "$base_ref^{commit}" >/dev/null
+  [[ "$(git rev-list --count "$base_ref..$working_branch")" != 0 ]] || fail "working branch has no commits to submit"
+  PR_TITLE="$PR_REQUESTED_TITLE"
+  if [[ -z "$PR_TITLE" ]]; then
+    PR_TITLE="$(branch_summary "$working_branch" "$base_ref")"
+  fi
+  [[ -n "$PR_TITLE" ]] || fail "cannot derive PR title"
+  pr_temp="$(mktemp -d)" || fail "cannot prepare PR metadata"
+  trap 'rm -rf -- "$pr_temp"' EXIT
+  if [[ -n "$pr_url" ]]; then
+    gh pr view "$pr_url" --json body > "$pr_temp/view.json" || fail "cannot read existing PR description"
+    python3 "$PR_SUMMARY_HELPER" extract "$pr_temp/view.json" "$pr_temp/existing-body" ||
+      fail "cannot read existing PR description"
+  else
+    : > "$pr_temp/existing-body"
+  fi
+  previous_remote_sha="$(remote_branch_sha "$remote" "$working_branch")"
+  if [[ -n "$PR_BODY_FILE" ]]; then
+    python3 "$PR_SUMMARY_HELPER" author "$PR_BODY_FILE" "$pr_temp/updated-body" ||
+      fail "cannot read authored PR description"
+  else
+    render_pr_body "$pr_temp" "$base_ref" "$previous_remote_sha" "$working_branch" \
+      "$pr_temp/existing-body" "$pr_temp/updated-body" || fail "cannot update PR Summary safely"
+  fi
+  push_branch "$working_branch" "$base_branch" || fail "PR branch push failed"
+  if [[ -z "$pr_url" ]]; then
+    pr_url="$(gh pr create --base "$base_branch" --head "$working_branch" \
+      --title "$PR_TITLE" --body-file "$pr_temp/updated-body")" ||
+      fail "PR branch was pushed but PR creation failed; working branch retained"
+  else
+    edit_args=("$pr_url")
+    if [[ -n "$PR_REQUESTED_TITLE" ]]; then
+      edit_args+=(--title "$PR_REQUESTED_TITLE")
+    fi
+    if ! cmp -s "$pr_temp/existing-body" "$pr_temp/updated-body"; then
+      edit_args+=(--body-file "$pr_temp/updated-body")
+    fi
+    if (( ${#edit_args[@]} > 1 )); then
+      gh pr edit "${edit_args[@]}" >/dev/null ||
+        fail "PR branch was pushed but PR metadata update failed; working branch retained"
+    fi
+  fi
+  rm -rf -- "$pr_temp"
+  trap - EXIT
+}
+
+finish_pull_request_submission() {
+  if [[ "$PR_STAY" != true ]]; then
+    git checkout -q "$base_branch" ||
+      fail "PR submitted at $pr_url but could not switch to base $base_branch"
+  fi
+  printf '[git] deliver ok mode=pullRequest target=%s branch=%s current=%s url=%s\n' \
+    "$base_branch" "$working_branch" "$(current_branch)" "$pr_url"
+}
+
+merge_pull_request() {
+  local queue_enabled merge_flag remote
+  queue_enabled="$(gh api graphql \
+    -f query='query($url: URI!) { resource(url: $url) { ... on PullRequest { isMergeQueueEnabled } } }' \
+    -f url="$pr_url" --jq '.data.resource.isMergeQueueEnabled')"
+  case "$queue_enabled" in
+    false) ;;
+    true) fail "PR submitted at $pr_url; the merge queue controls the merge method" ;;
+    *) fail "PR submitted at $pr_url; cannot verify merge queue policy" ;;
+  esac
+  case "$INTEGRATION_MERGE_METHOD" in
+    mergeCommit) merge_flag=--merge ;;
+    squash) merge_flag=--squash ;;
+    *) fail "unsupported workflow.delivery.mergeMethod: $INTEGRATION_MERGE_METHOD" ;;
+  esac
+  gh pr merge "$pr_url" "$merge_flag" --match-head-commit "$(git rev-parse HEAD)" ||
+    fail "PR submitted at $pr_url but merge failed; check required reviews and status checks"
+  [[ "$(gh pr view "$pr_url" --json state --jq '.state')" == MERGED ]] || fail "PR merge has not completed at $pr_url; local Git state was preserved"
+  remote="$(remote_for_branch "$working_branch" "$base_branch")"
+  git fetch --quiet "$remote" "refs/heads/$base_branch:refs/remotes/$remote/$base_branch"
+  git checkout -q "$base_branch"
+  if ! git merge --quiet --ff-only "refs/remotes/$remote/$base_branch"; then
+    git checkout -q "$working_branch"
+    fail "PR merged remotely but base sync failed; local commits and branches were preserved"
+  fi
+  if [[ "$DELETE_AFTER_INTEGRATION" == true ]]; then
+    delete_delivered_branch "$working_branch" "$base_branch"
+  fi
+  printf '[git] deliver ok mode=pullRequestAndMerge target=%s method=%s deleted=%s url=%s\n' \
+    "$base_branch" "$INTEGRATION_MERGE_METHOD" "$INTEGRATION_BRANCH_DELETED" "$pr_url"
 }

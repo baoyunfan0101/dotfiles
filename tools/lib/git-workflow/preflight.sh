@@ -34,15 +34,15 @@ project_workflow_enabled() {
 
 preflight_delivery() {
   if [[ -z "$INTEGRATION_MODE" ]]; then
-    INTEGRATION_MODE="$(setting git.integration.mode)"
+    INTEGRATION_MODE="$(setting workflow.delivery.mode)"
   fi
 
-  if [[ "$INTEGRATION_MODE" == pullRequest ]]; then
-    preflight_command gh git.integration.mode:pullRequest \
+  if [[ "$INTEGRATION_MODE" != localMerge ]]; then
+    preflight_command gh workflow.delivery.mode:pullRequest \
       "install gh and ensure it is on PATH"
 
     if ! gh auth status >/dev/null 2>&1; then
-      preflight_error gh-auth "authentication failed" git.integration.mode:pullRequest \
+      preflight_error gh-auth "authentication failed" workflow.delivery.mode:pullRequest \
         "run gh auth login"
     fi
   fi
