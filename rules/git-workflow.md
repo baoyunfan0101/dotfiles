@@ -32,11 +32,18 @@ stop using these commands for this repository.
 
 ## Commit
 
-Commit completed, validated logical units with a concise message and explicit
-paths. Use `--all` only when every change belongs to the unit. The project
-decides whether to leave the changes uncommitted, commit locally, or commit and
-push. In manual mode, stop after editing and validation unless the user
-explicitly asks for a commit. Do not amend published work without authorization.
+Before editing, break the task into atomic commits and order them by dependency.
+Each commit should accomplish one coherent change, include the tests or docs
+it needs, and leave the repository in a valid state. A small task may need
+only one commit.
+
+Complete and validate one unit at a time. Commit it before editing the next,
+with a concise message and explicit paths. Use `--all` only when every change
+belongs to that unit. Amend only the change the user authorized for that amend.
+
+The project decides whether to commit locally or also push. In manual mode,
+complete and validate the work, then leave it uncommitted unless the user
+explicitly asks for a commit.
 
 ## Deliver
 

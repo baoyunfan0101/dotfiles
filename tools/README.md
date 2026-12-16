@@ -20,6 +20,10 @@ mode. `prepare --continue` stays on the current branch, including a base in
 `directCommit` mode. Continuing edits already in progress does not require
 running preparation again.
 
+For a task with several logical changes, complete, validate, and commit each
+change in dependency order. In manual mode, leave the validated changes
+uncommitted.
+
 A successful backup reports `backup_ref`. To recover a stash backup, use
 `git stash apply --index <backup_ref>`. For a commit backup, use
 `git cherry-pick --no-commit <backup_ref>`. Inspect conflicts and keep the
