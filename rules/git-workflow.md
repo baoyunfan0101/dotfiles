@@ -7,19 +7,25 @@ when choosing a workflow path. Use `git-workflow --help` for command syntax.
 
 ## Prepare
 
-Inspect the worktree, current branch, recent commits, and, when relevant, the
-branch's delivery status. Decide whether the task advances the existing branch's
-goal. Continue related work on a suitable branch, including small follow-ups.
-For unrelated work, identify a suitable base or existing branch. If the current
-work is ready to deliver but hasn't been delivered, tell the user about it and
-offer delivery. Keep its local changes and commits intact while deciding.
-Judge delivery against the configured endpoint: an up-to-date PR is enough
-in `pullRequest` mode. The merge modes require the work to reach the base.
+Check whether the current work branch has been merged. Use Git history or
+a matching merged PR. Continue on a merged branch only with the user's
+explicit approval.
+
+Use the branch name and its changes to decide whether the new task advances
+the same goal. Ask the user if it is unclear whether to continue. Start
+independent work from a configured base.
+
+If the current work is ready to deliver but hasn't been delivered, tell the
+user about it and offer delivery. Keep its local changes and commits intact
+while deciding. Judge delivery against the configured endpoint: an up-to-date
+PR is enough in `pullRequest` mode. The merge modes require the work to reach
+the base.
 
 Name a new branch for the broader outcome it will contain. Do not make one
-branch for each small edit. Start independent work from a configured base.
-Only use the current working branch as the source when the task depends on it and
-`workflow.branch.mode` permits it. In `directCommit` mode, use a configured
+branch for each small edit.
+
+Only use the current working branch as the source when the task depends on it
+and `workflow.branch.mode` permits it. In `directCommit` mode, use a configured
 base directly when appropriate for the task.
 
 Follow the repository's existing branch naming style when available. Otherwise use:
