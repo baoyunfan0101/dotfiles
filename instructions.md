@@ -1,5 +1,11 @@
 # Shared agent instructions
 
+## Task intent
+
+A proposed action is a task only if the user clearly asks you to carry it out.
+Otherwise, treat it as discussion. In a mixed message, act only on the parts
+the user asks you to carry out. Ask if any part is unclear.
+
 ## Authoring
 
 - Match the language of the user's latest message unless explicitly requested otherwise.
