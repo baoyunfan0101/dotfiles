@@ -27,6 +27,7 @@ Resolve rule paths relative to `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/rules
 - For questions from the user, read `reply/README.md` and load the matching rules.
 - To create or update a pull request, read `pull-request.md`.
 - For rollback or recovery, read `rollback.md`.
+- To edit or revise an image, read `image-editing.md`.
 - For requested file creation or edits, use the matching index under `files/`
   by file purpose and language when available.
 
